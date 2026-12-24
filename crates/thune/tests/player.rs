@@ -21,6 +21,9 @@ struct Hardware {
     /// Opening waits on another thread, as the real one does.
     slow_to_open: bool,
     opening: bool,
+    /// How many more times opening, then starting, will fail.
+    refusals: usize,
+    failed_starts: usize,
 }
 
 struct FakeStream(FakeSpeakers);
@@ -36,6 +39,8 @@ impl FakeSpeakers {
             pauses: 0,
             slow_to_open: false,
             opening: false,
+            refusals: 0,
+            failed_starts: 0,
         })))
     }
 
@@ -82,6 +87,10 @@ impl Speakers for FakeSpeakers {
             opened.recv().unwrap();
         }
         let mut hardware = self.hardware();
+        if hardware.refusals > 0 {
+            hardware.refusals -= 1;
+            return Err(mixer);
+        }
         hardware.mixer = Some(mixer);
         hardware.on_change = Some(on_change);
         hardware.opened.push(format.clone());
@@ -95,8 +104,10 @@ impl Stream for FakeStream {
     }
 
     fn play(&self) -> bool {
-        self.0.hardware().playing = true;
-        true
+        let mut hardware = self.0.hardware();
+        hardware.playing = hardware.failed_starts == 0;
+        hardware.failed_starts = hardware.failed_starts.saturating_sub(1);
+        hardware.playing
     }
 
     fn pause(&self) {
@@ -128,18 +139,17 @@ const SOUND: Sound = Sound {
 };
 
 fn start(speakers: &FakeSpeakers) -> (Player, Keys) {
-    let started = Player::start(
-        speakers.clone(),
-        Setup {
-            sound: SOUND,
-            volume: 1.0,
-            linger: LINGER,
-        },
-    );
+    let setup = Setup {
+        sound: SOUND,
+        volume: 1.0,
+        linger: LINGER,
+    };
+    let (player, keys) = Player::start(speakers.clone(), setup);
+    let has_device = speakers.hardware().device.is_some();
     wait_for("the stream to open", || {
-        speakers.hardware().device.is_none() || !speakers.hardware().opened.is_empty()
+        player.status().is_some() == has_device
     });
-    started
+    (player, keys)
 }
 
 fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
@@ -151,6 +161,15 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
         );
         thread::sleep(Duration::from_millis(2));
     }
+}
+
+/// The loudest sample of one fresh strike, once the speakers are awake and nothing else sounds.
+fn peak_of_strike(speakers: &FakeSpeakers, keys: &mut Keys) -> f32 {
+    hit(keys);
+    wait_for("the speakers to be awake", || speakers.hardware().playing);
+    speakers.listen();
+    hit(keys);
+    speakers.listen()
 }
 
 fn hit(keys: &mut Keys) {
@@ -214,6 +233,14 @@ fn typing_keeps_the_speakers_awake() {
     assert_eq!(speakers.hardware().pauses, 0);
 }
 
+/// What one strike peaks at when a device had this rate from the start.
+fn expected_peak(sample_rate: u32) -> f32 {
+    let speakers = FakeSpeakers::new();
+    speakers.hardware().device = Some(format("Built-in", sample_rate));
+    let (_player, mut keys) = start(&speakers);
+    peak_of_strike(&speakers, &mut keys)
+}
+
 #[test]
 fn a_device_change_reopens_the_stream_at_the_new_rate() {
     let speakers = FakeSpeakers::new();
@@ -222,33 +249,59 @@ fn a_device_change_reopens_the_stream_at_the_new_rate() {
     wait_for("the speakers to wake", || speakers.hardware().playing);
 
     speakers.change_device(Some(format("Headphones", 44_100)));
-    wait_for("the new device", || speakers.hardware().opened.len() == 2);
-    assert_eq!(speakers.hardware().opened[1], format("Headphones", 44_100));
-
-    hit(&mut keys);
-    wait_for("the speakers to wake", || speakers.hardware().playing);
-    assert!(speakers.listen() > 0.1);
-    assert_eq!(
-        player.status().unwrap().format,
-        format("Headphones", 44_100)
-    );
+    wait_for("the new device", || {
+        player
+            .status()
+            .is_some_and(|status| status.format == format("Headphones", 44_100))
+    });
+    assert_eq!(peak_of_strike(&speakers, &mut keys), expected_peak(44_100));
 }
 
 #[test]
-fn a_sample_rate_change_during_a_rest_is_noticed_on_the_next_strike() {
-    let speakers = FakeSpeakers::new();
-    let (_player, mut keys) = start(&speakers);
-    speakers.hardware().device = Some(format("Built-in", 96_000));
+fn a_device_or_rate_change_during_a_rest_is_noticed_on_the_next_strike() {
+    for changed in [format("Built-in", 96_000), format("Headphones", 48_000)] {
+        let speakers = FakeSpeakers::new();
+        let (player, mut keys) = start(&speakers);
+        speakers.hardware().device = Some(changed.clone());
 
+        let peak = peak_of_strike(&speakers, &mut keys);
+        assert_eq!(player.status().unwrap().format, changed);
+        assert_eq!(peak, expected_peak(changed.sample_rate));
+    }
+}
+
+#[test]
+fn speakers_that_refuse_at_first_are_tried_again_on_the_next_strike() {
+    let speakers = FakeSpeakers::new();
+    speakers.hardware().refusals = 2;
+    let setup = Setup {
+        sound: SOUND,
+        volume: 1.0,
+        linger: LINGER,
+    };
+    let (player, mut keys) = Player::start(speakers.clone(), setup);
     hit(&mut keys);
-    wait_for("the speakers to wake", || speakers.hardware().playing);
-    assert_eq!(
-        speakers.hardware().opened.last(),
-        Some(&format("Built-in", 96_000))
-    );
-    // The first strike may go stale on a busy machine while the profile is rendered again.
+    wait_for("both refusals", || speakers.hardware().refusals == 0);
+    assert_eq!(player.status(), None);
+
+    speakers.hardware().failed_starts = 1;
     hit(&mut keys);
-    assert!(speakers.listen() > 0.1);
+    wait_for("the failed start", || {
+        speakers.hardware().failed_starts == 0
+    });
+    assert!(peak_of_strike(&speakers, &mut keys) > 0.1);
+}
+
+#[test]
+fn the_starting_volume_is_used() {
+    let speakers = FakeSpeakers::new();
+    let setup = Setup {
+        sound: SOUND,
+        volume: 0.0,
+        linger: LINGER,
+    };
+    let (_player, mut keys) = Player::start(speakers.clone(), setup);
+    assert_eq!(peak_of_strike(&speakers, &mut keys), 0.0);
 }
 
 #[test]
@@ -276,27 +329,18 @@ fn typing_without_a_device_is_forgotten_once_one_appears() {
 fn volume_and_profile_can_be_set_at_rest() {
     let speakers = FakeSpeakers::new();
     let (player, mut keys) = start(&speakers);
-    let mut peak = |sound, volume| {
-        player.set_sound(sound);
-        player.set_volume(volume);
-        // Longer than a profile takes to load.
-        thread::sleep(Duration::from_millis(400));
-        hit(&mut keys);
-        wait_for("the speakers to be awake", || speakers.hardware().playing);
-        speakers.listen();
-        hit(&mut keys);
-        speakers.listen()
-    };
-    let click = peak(SOUND, 1.0);
-    let deep = peak(
-        Sound {
-            profile: Profile::ThockyDeep,
-            ..SOUND
-        },
-        0.5,
-    );
-    assert!((click - deep).abs() > 0.01, "{click} and {deep}");
-    assert_eq!(peak(SOUND, 0.0), 0.0);
+    let click = peak_of_strike(&speakers, &mut keys);
+
+    player.set_sound(Sound {
+        profile: Profile::ThockyDeep,
+        ..SOUND
+    });
+    wait_for("the new profile", || {
+        (peak_of_strike(&speakers, &mut keys) - click).abs() > 0.01
+    });
+
+    player.set_volume(0.0);
+    wait_for("silence", || peak_of_strike(&speakers, &mut keys) == 0.0);
 }
 
 #[test]

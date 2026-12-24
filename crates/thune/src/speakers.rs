@@ -51,13 +51,13 @@ impl Speakers for DefaultOutput {
     fn open(
         &mut self,
         format: &Format,
-        mut mixer: Box<Mixer>,
+        mixer: Box<Mixer>,
         on_change: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<Box<dyn Stream>, Box<Mixer>> {
         let Some(device) = cpal::default_host().default_output_device() else {
             return Err(mixer);
         };
-        for frames in BUFFER_FRAMES {
+        first_accepted(&BUFFER_FRAMES, mixer, |frames, mixer| {
             let config = StreamConfig {
                 channels: format.channels,
                 sample_rate: format.sample_rate,
@@ -78,29 +78,47 @@ impl Speakers for DefaultOutput {
                     }
                 },
                 move |error| {
-                    // Overloads are reported on the audio thread and need nothing done.
-                    if matches!(
-                        error.kind(),
-                        ErrorKind::DeviceChanged
-                            | ErrorKind::DeviceNotAvailable
-                            | ErrorKind::StreamInvalidated
-                    ) {
+                    if needs_reopening(error.kind()) {
                         on_change();
                     }
                 },
                 None,
             );
             match opened {
-                Ok(stream) => return Ok(Box::new(OpenStream { stream, returned })),
-                Err(_) => {
-                    mixer = returned
-                        .recv()
-                        .expect("a dropped callback returns its mixer")
-                }
+                Ok(stream) => Ok(Box::new(OpenStream { stream, returned }) as Box<dyn Stream>),
+                Err(_) => Err(take_back(&returned)),
             }
-        }
-        Err(mixer)
+        })
     }
+}
+
+/// Tries each size in turn, passing on whatever a refused attempt gives back.
+fn first_accepted<M, T>(
+    sizes: &[u32],
+    mut mixer: M,
+    mut open: impl FnMut(u32, M) -> Result<T, M>,
+) -> Result<T, M> {
+    for &frames in sizes {
+        match open(frames, mixer) {
+            Ok(opened) => return Ok(opened),
+            Err(returned) => mixer = returned,
+        }
+    }
+    Err(mixer)
+}
+
+/// Overloads need nothing done, and may be reported on the audio thread.
+fn needs_reopening(error: ErrorKind) -> bool {
+    matches!(
+        error,
+        ErrorKind::DeviceChanged | ErrorKind::DeviceNotAvailable | ErrorKind::StreamInvalidated
+    )
+}
+
+fn take_back(returned: &Receiver<Box<Mixer>>) -> Box<Mixer> {
+    returned
+        .recv()
+        .expect("a dropped callback returns its mixer")
 }
 
 impl Stream for OpenStream {
@@ -119,8 +137,40 @@ impl Stream for OpenStream {
     fn close(self: Box<Self>) -> Box<Mixer> {
         let Self { stream, returned } = *self;
         drop(stream);
-        returned
-            .recv()
-            .expect("a dropped callback returns its mixer")
+        take_back(&returned)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Opens with a device that refuses anything smaller than `smallest`.
+    fn open(smallest: u32) -> (Result<u32, &'static str>, Vec<u32>) {
+        let mut asked = vec![];
+        let opened = first_accepted(&BUFFER_FRAMES, "mixer", |frames, mixer| {
+            asked.push(frames);
+            if frames >= smallest {
+                Ok(frames)
+            } else {
+                Err(mixer)
+            }
+        });
+        (opened, asked)
+    }
+
+    #[test]
+    fn asks_for_128_frames_and_falls_back_to_256() {
+        assert_eq!(open(15), (Ok(128), vec![128]));
+        assert_eq!(open(200), (Ok(256), vec![128, 256]));
+        assert_eq!(open(512), (Err("mixer"), vec![128, 256]));
+    }
+
+    #[test]
+    fn device_changes_reopen_the_stream_and_overloads_do_not() {
+        assert!(needs_reopening(ErrorKind::DeviceChanged));
+        assert!(needs_reopening(ErrorKind::DeviceNotAvailable));
+        assert!(needs_reopening(ErrorKind::StreamInvalidated));
+        assert!(!needs_reopening(ErrorKind::Xrun));
     }
 }

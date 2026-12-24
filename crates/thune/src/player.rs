@@ -272,8 +272,8 @@ impl<S: Speakers> Operator<S> {
         *awake = false;
         self.remote.collect();
         self.report();
-        // A strike may have landed during the pause.
-        self.remote.is_busy().then_some(Duration::ZERO)
+        // A strike that landed during the pause has rung the bell.
+        None
     }
 
     /// Makes sure the stream is running and still suits the device.

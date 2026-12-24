@@ -246,14 +246,15 @@ fn a_new_profile_plays_next_without_cutting_off_the_old_one() {
 #[test]
 fn the_last_profile_chosen_during_silence_wins() {
     let mut rig = Rig::new(Profile::ThockyDeep, 0.0);
+    let mut marbly = Rig::new(Profile::Marbly, 0.0);
     for profile in [Profile::Click, Profile::Creamy, Profile::Marbly] {
         rig.remote.load(Bank::load(profile, 0.0, RATE));
     }
-    rig.hit("f", Phase::Down);
-
-    let mut marbly = Rig::new(Profile::Marbly, 0.0);
-    marbly.hit("f", Phase::Down);
-    assert_eq!(rig.play(WHOLE_SOUND), marbly.play(WHOLE_SOUND));
+    let [heard, expected] = [&mut rig, &mut marbly].map(|rig| {
+        rig.hit("f", Phase::Down);
+        rig.play(WHOLE_SOUND)
+    });
+    assert_eq!(heard, expected);
 }
 
 #[test]
