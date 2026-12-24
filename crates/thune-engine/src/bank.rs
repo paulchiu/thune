@@ -7,6 +7,8 @@ pub(crate) type Frame = [f32; 2];
 const FORCE: f64 = 0.6;
 const SEED: u32 = 1;
 
+const SOUNDS: usize = Key::COUNT * 2;
+
 /// Where a key's down or up sound sits in every bank.
 pub(crate) fn sound_index(key: Key, phase: Phase) -> usize {
     key.index() * 2 + usize::from(phase == Phase::Up)
@@ -39,11 +41,11 @@ impl Bank {
         let mut frames = Vec::new();
         for sound in sounds {
             if frames.is_empty() {
-                frames.reserve_exact(sound.left.len() * Key::COUNT * 2);
+                frames.reserve_exact(sound.left.len() * SOUNDS);
             }
             frames.extend(sound.left.iter().zip(&sound.right).map(|(&l, &r)| [l, r]));
         }
-        let sound_length = frames.len() / (Key::COUNT * 2);
+        let sound_length = frames.len() / SOUNDS;
         Self {
             frames,
             sound_length,

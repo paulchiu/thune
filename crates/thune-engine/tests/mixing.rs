@@ -16,7 +16,6 @@ struct Rig {
 impl Rig {
     fn new(profile: Profile, variation: f64) -> Self {
         let (striker, remote, mixer) = connect(Bank::load(profile, variation, RATE));
-        remote.set_volume(1.0);
         let mut rig = Self {
             striker,
             remote,
@@ -37,11 +36,19 @@ impl Rig {
 
     /// Mixes at least this many frames, block by block, and returns the left channel.
     fn play(&mut self, frames: usize) -> Vec<f32> {
+        self.play_stereo(frames)
+            .iter()
+            .step_by(2)
+            .copied()
+            .collect()
+    }
+
+    fn play_stereo(&mut self, frames: usize) -> Vec<f32> {
         let mut out = vec![f32::NAN; frames.next_multiple_of(BLOCK) * 2];
         for block in out.chunks_mut(BLOCK * 2) {
             self.mixer.mix(block, 2);
         }
-        out.iter().step_by(2).copied().collect()
+        out
     }
 }
 
@@ -50,24 +57,43 @@ fn loudest(samples: &[f32]) -> f32 {
 }
 
 #[test]
-fn a_strike_is_heard_from_the_first_frame_of_the_next_block() {
-    for phase in [Phase::Down, Phase::Up] {
-        let mut rig = Rig::new(Profile::ThockyDeep, 0.0);
-        assert_eq!(loudest(&rig.play(BLOCK)), 0.0);
+fn every_strike_plays_its_own_whole_sound_from_the_next_block() {
+    let mut rig = Rig::new(Profile::ThockyDeep, 0.0);
+    // A quarter of the amplitude, which keeps every sound clear of the limiter.
+    rig.remote.set_volume(0.5);
+    assert_eq!(loudest(&rig.play(BLOCK)), 0.0);
 
-        rig.hit("f", phase);
-        let heard = rig.play(WHOLE_SOUND);
+    for key in Key::all() {
+        for phase in [Phase::Down, Phase::Up] {
+            rig.striker.strike(Strike {
+                key,
+                phase,
+                at: Instant::now(),
+            });
+            let heard = rig.play_stereo(WHOLE_SOUND);
 
-        let press = Press {
-            key: Key::named("f").unwrap(),
-            phase,
-            seed: 1,
-            force: 0.6,
-            variation: 0.0,
-            sample_rate: RATE,
-        };
-        let expected = render(Profile::ThockyDeep, &press).left;
-        assert_eq!(heard[..100], expected[..100]);
+            let press = Press {
+                key,
+                phase,
+                seed: 1,
+                force: 0.6,
+                variation: 0.0,
+                sample_rate: RATE,
+            };
+            let sound = render(Profile::ThockyDeep, &press);
+            let mut expected: Vec<f32> = sound
+                .left
+                .iter()
+                .zip(&sound.right)
+                .flat_map(|(l, r)| [l * 0.25, r * 0.25])
+                .collect();
+            expected.resize(heard.len(), 0.0);
+            assert!(
+                heard == expected,
+                "key {} {phase:?} played something else",
+                key.index()
+            );
+        }
     }
 }
 
@@ -111,29 +137,26 @@ fn repeated_presses_are_identical_without_variation() {
 }
 
 #[test]
-fn a_strike_beyond_the_limit_replaces_the_oldest_sound() {
-    let mut rig = Rig::new(Profile::Click, 0.0);
-    rig.remote.set_volume(0.1);
-    rig.play(BLOCK);
-    rig.hit("space", Phase::Down);
-    rig.play(BLOCK);
-    for _ in 1..MAX_VOICES {
-        rig.hit("k", Phase::Down);
-    }
-    rig.play(4 * BLOCK);
-    rig.hit("a", Phase::Down);
-    let crowded = rig.play(WHOLE_SOUND);
-
-    let mut without_oldest = Rig::new(Profile::Click, 0.0);
-    without_oldest.remote.set_volume(0.1);
-    without_oldest.play(BLOCK);
-    for _ in 1..MAX_VOICES {
-        without_oldest.hit("k", Phase::Down);
-    }
-    without_oldest.play(4 * BLOCK);
-    without_oldest.hit("a", Phase::Down);
-    let expected = without_oldest.play(WHOLE_SOUND);
-    assert_close(&crowded, &expected);
+fn a_33rd_strike_replaces_the_oldest_sound() {
+    assert_eq!(MAX_VOICES, 32);
+    let crowd = |oldest: Option<&str>| {
+        let mut rig = Rig::new(Profile::Click, 0.0);
+        rig.remote.set_volume(0.1);
+        rig.play(BLOCK);
+        if let Some(key) = oldest {
+            rig.hit(key, Phase::Down);
+        }
+        rig.play(BLOCK);
+        for _ in 1..MAX_VOICES {
+            rig.hit("k", Phase::Down);
+        }
+        let before = rig.play(4 * BLOCK);
+        rig.hit("a", Phase::Down);
+        (before, rig.play(WHOLE_SOUND))
+    };
+    let (with, without) = (crowd(Some("space")), crowd(None));
+    assert_ne!(with.0, without.0, "the oldest sound must still be playing");
+    assert_close(&with.1, &without.1);
 }
 
 fn assert_close(got: &[f32], want: &[f32]) {
@@ -153,7 +176,8 @@ fn a_pile_of_loud_strikes_stays_below_full_scale() {
         rig.hit("space", Phase::Down);
     }
     let peak = loudest(&rig.play(WHOLE_SOUND));
-    assert!((0.7..1.0).contains(&peak), "peak {peak}");
+    // Bent well below 1, not clipped there.
+    assert!((0.7..0.8).contains(&peak), "peak {peak}");
 }
 
 #[test]
@@ -247,4 +271,49 @@ fn channels_beyond_two_stay_silent_and_mono_hears_both_sides() {
         assert_eq!(quad[frame * 4..][..4], [left, right, 0.0, 0.0]);
         assert!((mono[frame] - (left + right) / 2.0).abs() < 1e-6);
     }
+}
+
+#[test]
+fn a_second_change_waits_for_overlapping_sounds_to_finish() {
+    let mut rig = Rig::new(Profile::ThockyDeep, 0.0);
+    let mut deep = Rig::new(Profile::ThockyDeep, 0.0);
+    let mut marbly = Rig::new(Profile::Marbly, 0.0);
+    for rig in [&mut rig, &mut deep, &mut marbly] {
+        rig.remote.set_volume(0.3);
+        rig.play(BLOCK);
+        rig.hit("f", Phase::Down);
+    }
+    rig.play(BLOCK);
+    rig.remote.load(Bank::load(Profile::Marbly, 0.0, RATE));
+    rig.play(BLOCK);
+    rig.hit("f", Phase::Down);
+    rig.play(BLOCK);
+    rig.remote.load(Bank::load(Profile::Click, 0.0, RATE));
+    let both_ringing = rig.play(WHOLE_SOUND);
+
+    let (deep, marbly) = (deep.play(2 * WHOLE_SOUND), marbly.play(2 * WHOLE_SOUND));
+    let expected: Vec<f32> = deep[3 * BLOCK..]
+        .iter()
+        .zip(&marbly[BLOCK..])
+        .map(|(a, b)| a + b)
+        .collect();
+    assert_close(&both_ringing, &expected[..both_ringing.len()]);
+}
+
+#[test]
+fn variation_can_change_while_sounds_play() {
+    let presses_match = |from: f64, to: f64| {
+        let mut rig = Rig::new(Profile::Creamy, from);
+        rig.hit("f", Phase::Down);
+        rig.play(BLOCK);
+        rig.remote.load(Bank::load(Profile::Creamy, to, RATE));
+        rig.play(WHOLE_SOUND);
+        let [first, second] = [(); 2].map(|()| {
+            rig.hit("f", Phase::Down);
+            rig.play(WHOLE_SOUND)
+        });
+        first == second
+    };
+    assert!(presses_match(1.0, 0.0));
+    assert!(!presses_match(0.0, 1.0));
 }

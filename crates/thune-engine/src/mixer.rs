@@ -52,7 +52,8 @@ pub struct Remote {
 }
 
 impl Remote {
-    /// Uses this bank from the next strike on. Sounds already playing finish as they were.
+    /// Plays new strikes from this bank, as soon as sounds from the bank before last have ended.
+    /// Sounds already playing finish as they were.
     pub fn load(&mut self, bank: Bank) {
         drop(self.shared.next_bank.put(Box::new(bank)));
         self.collect();
@@ -85,7 +86,7 @@ pub struct Mixer {
     rand: Rng,
 }
 
-/// Connects a queue and a volume control to a new mixer, at full volume.
+/// Creates a mixer with its strike queue and its remote, at full volume.
 pub fn connect(bank: Bank) -> (Striker, Remote, Mixer) {
     let (striker, strikes) = RingBuffer::new(QUEUED_STRIKES);
     let (retired, collected) = RingBuffer::new(2);
@@ -167,11 +168,11 @@ impl Mixer {
         let Some(bank) = &self.banks[self.current] else {
             return;
         };
-        let oldest = (0..MAX_VOICES)
+        let slot = (0..MAX_VOICES)
             .min_by_key(|&i| self.voices[i].as_ref().map(|voice| voice.born))
             .unwrap_or(0);
         let sound = sound_index(strike.key, strike.phase);
-        self.voices[oldest] = Some(Voice::new(
+        self.voices[slot] = Some(Voice::new(
             self.current,
             sound,
             self.struck,
