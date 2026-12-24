@@ -41,13 +41,20 @@ impl Rig {
         }
     }
 
-    /// How loud one key press is.
-    fn press(&self) -> f32 {
+    /// The sound of one key press.
+    fn hear_press(&self) -> Vec<f32> {
         self.mac.press();
         wait_for("the speakers to wake", || self.speakers.hardware().playing);
         while self.speakers.listen() > 0.0 {}
         self.mac.press();
-        self.speakers.listen()
+        self.speakers.hear()
+    }
+
+    /// How loud one key press is.
+    fn press(&self) -> f32 {
+        self.hear_press()
+            .iter()
+            .fold(0.0, |peak, x| peak.max(x.abs()))
     }
 
     fn notice(&self) -> Option<String> {
@@ -152,6 +159,27 @@ fn variation_makes_the_same_key_differ_from_press_to_press() {
     };
     assert!(differs(1.0));
     assert!(!differs(0.0));
+}
+
+#[test]
+fn reverb_can_be_switched_while_running_and_stays_as_chosen() {
+    let mut rig = Rig::new();
+    rig.app.change(|settings| settings.variation = 0.0);
+    let restarted = |rig: &Rig| {
+        let again = Rig::at(rig.path.clone(), FakeMac::new());
+        wait_for("a sound", || again.press() > 0.0);
+        again.hear_press()
+    };
+    let wet = restarted(&rig);
+    wait_for("the variation to go", || rig.hear_press() == wet);
+
+    rig.app.change(|settings| settings.reverb = false);
+    let dry = restarted(&rig);
+    assert!(dry != wet, "the restarted app still echoes");
+    wait_for("the echoes to go", || rig.hear_press() == dry);
+
+    rig.app.change(|settings| settings.reverb = true);
+    wait_for("the echoes to return", || rig.hear_press() == wet);
 }
 
 #[test]

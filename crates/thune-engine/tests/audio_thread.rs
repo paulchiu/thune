@@ -6,7 +6,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
     time::Instant,
 };
-use thune_engine::{Bank, Strike, connect};
+use thune_engine::{Bank, Strike, Tone, connect};
 use thune_synth::{Key, Phase, Profile};
 
 thread_local!(static HEAP_CALLS: Cell<usize> = const { Cell::new(0) });
@@ -49,7 +49,14 @@ fn mixing_never_uses_the_heap_and_used_banks_are_freed_elsewhere() {
         "the counter must work"
     );
 
-    let load = |round: usize| Bank::load(Profile::ALL[round % 6], 1.0, 48_000);
+    let load = |round: usize| {
+        let tone = Tone {
+            profile: Profile::ALL[round % 6],
+            variation: 1.0,
+            reverb: true,
+        };
+        Bank::load(tone, 48_000)
+    };
     let first = load(0);
     let bank_bytes = first.bytes();
     assert!(LIVE_BYTES.load(Ordering::Relaxed) >= bank_bytes);

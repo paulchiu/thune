@@ -10,9 +10,10 @@ use std::{
 
 use thune::{
     demo,
-    player::{Keys, Player, Setup, Sound},
+    player::{Keys, Player, Setup},
     speakers::DefaultOutput,
 };
+use thune_engine::Tone;
 use thune_synth::{Key, Phase, Profile};
 
 const LINGER: Duration = Duration::from_secs(3);
@@ -58,12 +59,13 @@ fn spread(mut waits: Vec<Duration>) -> String {
 }
 
 fn main() {
-    let sound = Sound {
+    let tone = Tone {
         profile: Profile::ThockyDeep,
         variation: 1.0,
+        reverb: true,
     };
     let setup = Setup {
-        sound,
+        tone,
         volume: 0.0,
         linger: LINGER,
     };

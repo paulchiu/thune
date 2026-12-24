@@ -31,6 +31,7 @@ fn choices_are_still_there_after_a_restart() {
         profile: Profile::Marbly,
         volume: 0.25,
         variation: 0.5,
+        reverb: false,
         mute_on_calls: false,
         muted_apps: vec![AppName {
             id: "com.example.app".into(),
@@ -60,7 +61,7 @@ fn a_missing_or_unreadable_file_gives_the_defaults() {
 #[test]
 fn one_damaged_choice_does_not_lose_the_others() {
     let settings = load(
-        r#"{"on": "maybe", "profile": "clacky", "volume": 0.2, "variation": null,
+        r#"{"on": "maybe", "profile": "clacky", "volume": 0.2, "variation": null, "reverb": 0,
             "mute_on_calls": false, "muted_apps": [{"id": 3}, {"id": "a.b", "name": "B"}], "new": 1}"#,
     );
     let expected = Settings {

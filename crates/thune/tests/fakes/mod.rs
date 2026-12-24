@@ -55,13 +55,18 @@ impl FakeSpeakers {
         self.0.lock().unwrap()
     }
 
-    /// Lets the hardware ask for about a third of a second of sound, and returns its loudest sample.
-    pub fn listen(&self) -> f32 {
+    /// Lets the hardware ask for about a third of a second of sound.
+    pub fn hear(&self) -> Vec<f32> {
         let mut hardware = self.hardware();
         assert!(hardware.playing, "nothing is playing");
         let mut block = vec![0.0; 16_000 * 2];
         hardware.mixer.as_mut().unwrap().mix(&mut block, 2);
-        block.iter().fold(0.0, |peak: f32, x| peak.max(x.abs()))
+        block
+    }
+
+    /// Hears as much, and returns its loudest sample.
+    pub fn listen(&self) -> f32 {
+        self.hear().iter().fold(0.0, |peak, x| peak.max(x.abs()))
     }
 
     pub fn change_device(&self, device: Option<Format>) {

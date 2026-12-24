@@ -88,6 +88,11 @@ define_class!(
             self.change(|app| app.change(|settings| settings.variation = slider.doubleValue()));
         }
 
+        #[unsafe(method(toggleReverb:))]
+        fn toggle_reverb(&self, _: &NSMenuItem) {
+            self.change(|app| app.change(|settings| settings.reverb = !settings.reverb));
+        }
+
         #[unsafe(method(toggleCalls:))]
         fn toggle_calls(&self, _: &NSMenuItem) {
             self.change(|app| {
@@ -217,6 +222,8 @@ impl Controller {
         separate();
         self.add_slider(menu, "Volume", settings.volume, sel!(setVolume:));
         self.add_slider(menu, "Variation", settings.variation, sel!(setVariation:));
+        let reverb = self.add(menu, "Room Reverb", Some(sel!(toggleReverb:)));
+        check(&reverb, settings.reverb);
         separate();
         let mute = self.add(menu, "Mute", None);
         mute.setEnabled(true);

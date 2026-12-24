@@ -21,6 +21,7 @@ pub struct Settings {
     pub volume: f64,
     /// 0 to 1.
     pub variation: f64,
+    pub reverb: bool,
     pub mute_on_calls: bool,
     /// Apps to stay silent in.
     pub muted_apps: Vec<AppName>,
@@ -33,6 +34,7 @@ impl Default for Settings {
             profile: Profile::ThockyDeep,
             volume: 0.7,
             variation: 1.0,
+            reverb: true,
             mute_on_calls: true,
             muted_apps: vec![],
         }
@@ -67,6 +69,7 @@ impl Settings {
                 .unwrap_or(fallback.profile),
             volume: share("volume", fallback.volume),
             variation: share("variation", fallback.variation),
+            reverb: saved["reverb"].as_bool().unwrap_or(fallback.reverb),
             mute_on_calls: saved["mute_on_calls"]
                 .as_bool()
                 .unwrap_or(fallback.mute_on_calls),
@@ -90,6 +93,7 @@ impl Settings {
             "profile": self.profile.name(),
             "volume": self.volume,
             "variation": self.variation,
+            "reverb": self.reverb,
             "mute_on_calls": self.mute_on_calls,
             "muted_apps": muted_apps,
         });

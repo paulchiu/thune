@@ -38,6 +38,7 @@ fn press(row: &[String]) -> (Profile, Press) {
         seed: 1,
         force: 0.6,
         variation: 1.0,
+        reverb: true,
         sample_rate: 48_000,
     };
     (Profile::named(&row[0]).unwrap(), press)

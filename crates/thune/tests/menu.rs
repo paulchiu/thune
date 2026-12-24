@@ -3,8 +3,8 @@ mod fakes;
 use fakes::{FakeMac, FakeSpeakers};
 use objc2::{MainThreadMarker, rc::Retained, runtime::AnyObject};
 use objc2_app_kit::{
-    NSApplication, NSMenu, NSMenuDelegate, NSRunningApplication, NSSlider, NSWorkspace,
-    NSWorkspaceApplicationKey, NSWorkspaceDidActivateApplicationNotification,
+    NSApplication, NSControlStateValueOn, NSMenu, NSMenuDelegate, NSRunningApplication, NSSlider,
+    NSWorkspace, NSWorkspaceApplicationKey, NSWorkspaceDidActivateApplicationNotification,
 };
 use objc2_foundation::{NSDictionary, NSString};
 use thune::{
@@ -89,12 +89,20 @@ fn main() {
     choose(open(), "Play Sounds");
     slide(open(), "Volume", 0.25);
     slide(open(), "Variation", 0.5);
+    let has_tick = |title: &str| {
+        let item = open().itemWithTitle(&NSString::from_str(title)).unwrap();
+        item.state() == NSControlStateValueOn
+    };
+    assert!(has_tick("Room Reverb"));
+    choose(open(), "Room Reverb");
+    assert!(!has_tick("Room Reverb"));
     choose(&mute_rules(), "While the Microphone Is in Use");
     let expected = Settings {
         on: false,
         profile: Profile::Creamy,
         volume: 0.25,
         variation: 0.5,
+        reverb: false,
         mute_on_calls: false,
         muted_apps: vec![AppName {
             id: "com.apple.finder".into(),
