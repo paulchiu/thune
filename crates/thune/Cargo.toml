@@ -9,11 +9,11 @@ publish.workspace = true
 
 [dependencies]
 cpal = "0.18.2"
+libc = "0.2.192"
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFMachPort", "CFRunLoop"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGEvent", "CGEventTypes", "CGEventSource", "CGRemoteOperation"] }
 thune-engine = { path = "../thune-engine" }
 thune-synth = { path = "../thune-synth" }
 
 [lints]
 workspace = true
-
-[dev-dependencies]
-libc = "0.2.192"

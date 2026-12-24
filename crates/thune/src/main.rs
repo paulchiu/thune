@@ -2,46 +2,72 @@ use std::{process::ExitCode, thread, time::Duration};
 
 use thune::{
     demo,
-    player::{DEFAULT_LINGER, Player, Setup, Sound},
+    listener::Listener,
+    player::{DEFAULT_LINGER, Keys, Player, Setup, Sound},
     speakers::DefaultOutput,
 };
 use thune_synth::Profile;
 
+const VOLUME: f32 = 0.8;
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match args
-        .iter()
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .as_slice()
-    {
-        ["--demo"] => play_demo(&Profile::ALL),
-        ["--demo", name @ ..] => match Profile::named(&name.join(" ")) {
-            Some(profile) => play_demo(&[profile]),
-            None => fail(),
-        },
-        _ => fail(),
+    let (demo, name) = match args.split_first() {
+        Some((first, rest)) if first == "--demo" => (true, rest.join(" ")),
+        _ => (false, args.join(" ")),
+    };
+    match (demo, name.as_str(), Profile::named(&name)) {
+        (true, "", _) => play_demo(&Profile::ALL),
+        (true, _, Some(profile)) => play_demo(&[profile]),
+        (false, "", _) => listen(Profile::ThockyDeep),
+        (false, _, Some(profile)) => listen(profile),
+        _ => {
+            let profiles = Profile::ALL.map(Profile::name).join(", ");
+            eprintln!("usage: thune [--demo] [profile]\nprofiles: {profiles}");
+            ExitCode::FAILURE
+        }
     }
 }
 
-fn fail() -> ExitCode {
-    let profiles = Profile::ALL.map(Profile::name).join(", ");
-    eprintln!("usage: thune --demo [profile]\nprofiles: {profiles}");
-    ExitCode::FAILURE
+fn start(profile: Profile) -> (Player, Keys) {
+    let setup = Setup {
+        sound: sound(profile),
+        volume: VOLUME,
+        linger: DEFAULT_LINGER,
+    };
+    Player::start(DefaultOutput, setup)
+}
+
+fn sound(profile: Profile) -> Sound {
+    Sound {
+        profile,
+        variation: 1.0,
+    }
+}
+
+/// Plays sounds for real typing until interrupted.
+fn listen(profile: Profile) -> ExitCode {
+    let (_player, mut keys) = start(profile);
+    let Some(_listener) = Listener::start(move |key, phase| keys.strike(key, phase)) else {
+        eprintln!(
+            "Thune needs Input Monitoring to hear key presses.\n\
+             Allow it in System Settings, Privacy & Security, Input Monitoring, then run it again.\n\
+             When run from a terminal, it is the terminal that needs to be allowed."
+        );
+        return ExitCode::FAILURE;
+    };
+    println!(
+        "Playing {} as you type. Press Control-C to stop.",
+        profile.name()
+    );
+    loop {
+        thread::park();
+    }
 }
 
 /// Plays a made-up passage in each profile.
 fn play_demo(profiles: &[Profile]) -> ExitCode {
-    let sound = |profile| Sound {
-        profile,
-        variation: 1.0,
-    };
-    let setup = Setup {
-        sound: sound(profiles[0]),
-        volume: 0.8,
-        linger: DEFAULT_LINGER,
-    };
-    let (player, mut keys) = Player::start(DefaultOutput, setup);
+    let (player, mut keys) = start(profiles[0]);
     for &profile in profiles {
         player.set_sound(sound(profile));
         thread::sleep(Duration::from_millis(700));
