@@ -4,12 +4,21 @@ A small macOS menu bar app that plays synthesized mechanical keyboard sounds whi
 
 No recorded audio files. Each key has its own sound based on its position and size on the keyboard, with a bit of variation on each press so it doesn't sound like the same clip looping over and over.
 
+<img src="docs/menu.png" alt="The Thune menu, with the sound profiles, volume and variation sliders, room reverb and mute settings" width="268">
+
 ## Sound profiles
 
 - Click (baseline)
 - Thocky (deep, full, crisp)
 - Creamy
 - Marbly
+
+Five-second samples, as they sound with the default settings:
+
+- [Click](https://github.com/paulchiu/thune/raw/main/docs/click.mp3)
+- [Thocky full](https://github.com/paulchiu/thune/raw/main/docs/thocky-full.mp3)
+- [Creamy](https://github.com/paulchiu/thune/raw/main/docs/creamy.mp3)
+- [Marbly](https://github.com/paulchiu/thune/raw/main/docs/marbly.mp3)
 
 ## How it works
 
