@@ -26,7 +26,8 @@ Thune needs **Input Monitoring** permission in macOS System Settings to hear key
 Requires macOS and a Rust toolchain.
 
 ```bash
-cargo build --release
+./scripts/bundle.sh
+open target/Thune.app
 ```
 
 ## License
