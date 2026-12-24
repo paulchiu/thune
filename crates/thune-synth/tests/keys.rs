@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use thune_synth::{Key, Phase, Press, Profile, render};
+use thune_synth::{Key, Phase, Press, Profile, Sound, render};
 
 fn press(key: Key) -> Press {
     Press {
@@ -8,6 +8,7 @@ fn press(key: Key) -> Press {
         seed: 7,
         force: 0.6,
         variation: 1.0,
+        reverb: true,
         sample_rate: 48_000,
     }
 }
@@ -102,4 +103,35 @@ fn a_different_seed_gives_a_different_press() {
 fn debug_output_does_not_reveal_the_key() {
     let shown = ["a", "space"].map(|name| format!("{:?}", press(Key::named(name).unwrap())));
     assert_eq!(shown[0], shown[1]);
+}
+
+#[test]
+fn without_reverb_only_the_direct_sound_is_left() {
+    for profile in Profile::ALL {
+        for phase in [Phase::Down, Phase::Up] {
+            let wet = press(Key::named("a").unwrap());
+            let wet = Press { phase, ..wet };
+            let dry = Press {
+                reverb: false,
+                ..wet
+            };
+            let [wet, dry] = [wet, dry].map(|press| render(profile, &press));
+
+            // The first echo arrives after 1.8 ms.
+            assert_eq!(dry.left[..86], wet.left[..86]);
+            assert_eq!(dry.right[..86], wet.right[..86]);
+
+            // Echoes spread around the room. The direct sound comes from one place.
+            let is_one_place = |sound: &Sound| {
+                let loudest = (0..sound.left.len())
+                    .max_by(|&a, &b| sound.left[a].abs().total_cmp(&sound.left[b].abs()))
+                    .unwrap();
+                let balance = sound.right[loudest] / sound.left[loudest];
+                let mut frames = sound.left.iter().zip(&sound.right);
+                frames.all(|(left, right)| (right - left * balance).abs() < 1e-6)
+            };
+            assert!(is_one_place(&dry), "{profile:?} {phase:?} still echoes");
+            assert!(!is_one_place(&wet), "{profile:?} {phase:?} has no echoes");
+        }
+    }
 }

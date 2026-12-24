@@ -25,6 +25,8 @@ pub struct Press {
     pub force: f64,
     /// Scales how much keys and presses differ in pitch, tone and decay.
     pub variation: f64,
+    /// Adds the short echoes of a small room.
+    pub reverb: bool,
     pub sample_rate: u32,
 }
 
@@ -278,8 +280,8 @@ fn dull(signal: &[f32]) -> Signal {
         .collect()
 }
 
-/// Pans the dry signal and adds the room's echoes.
-fn place_in_room(dry: Signal, x: f64, tuning: &Tuning, sample_rate: f64) -> Sound {
+/// Pans the dry signal and adds the room's echoes, if wanted. The length is the same either way.
+fn place_in_room(dry: Signal, x: f64, tuning: &Tuning, sample_rate: f64, reverb: bool) -> Sound {
     let length = dry.len() + frames(155.0, sample_rate);
     let angle = FRAC_PI_4 * (1.0 + (x - 0.5) * 0.4);
     let panned = |gain: f64| {
@@ -291,6 +293,10 @@ fn place_in_room(dry: Signal, x: f64, tuning: &Tuning, sample_rate: f64) -> Soun
         left: panned(tuning.gain * angle.cos()),
         right: panned(tuning.gain * angle.sin()),
     };
+
+    if !reverb {
+        return sound;
+    }
 
     let once = dull(&dry);
     let twice = dull(&once);
@@ -341,5 +347,5 @@ pub fn render(profile: Profile, press: &Press) -> Sound {
 
     let Strike { mut dry, voice, .. } = strike;
     fade_out(&mut dry, frames(10.0, sample_rate));
-    place_in_room(dry, voice.x, tuning, sample_rate)
+    place_in_room(dry, voice.x, tuning, sample_rate, press.reverb)
 }

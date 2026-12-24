@@ -2,16 +2,25 @@
 //!   cargo run --release -p thune-engine --example measure
 
 use std::time::{Duration, Instant};
-use thune_engine::{Bank, MAX_VOICES, Strike, connect};
+use thune_engine::{Bank, MAX_VOICES, Strike, Tone, connect};
 use thune_synth::{Key, Phase, Profile};
 
 const RATE: u32 = 48_000;
 const BLOCK: usize = 128;
 
+fn load(profile: Profile) -> Bank {
+    let tone = Tone {
+        profile,
+        variation: 1.0,
+        reverb: true,
+    };
+    Bank::load(tone, RATE)
+}
+
 fn main() {
     for profile in Profile::ALL {
         let start = Instant::now();
-        let bank = Bank::load(profile, 1.0, RATE);
+        let bank = load(profile);
         let (took, megabytes) = (start.elapsed(), bank.bytes() as f64 / 1e6);
         println!(
             "{:<13} {megabytes:.1} MB, loaded in {took:.0?}",
@@ -19,7 +28,7 @@ fn main() {
         );
     }
 
-    let (mut striker, _remote, mut mixer) = connect(Bank::load(Profile::Click, 1.0, RATE));
+    let (mut striker, _remote, mut mixer) = connect(load(Profile::Click));
     let mut times: Vec<Duration> = (0..20_000)
         .map(|i| {
             if i % 40 == 0 {

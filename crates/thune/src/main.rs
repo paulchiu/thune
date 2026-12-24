@@ -2,9 +2,10 @@ use std::{process::ExitCode, thread, time::Duration};
 
 use thune::{
     demo, menu,
-    player::{DEFAULT_LINGER, Keys, Player, Setup, Sound},
+    player::{DEFAULT_LINGER, Keys, Player, Setup},
     speakers::DefaultOutput,
 };
+use thune_engine::Tone;
 use thune_synth::Profile;
 
 const VOLUME: f32 = 0.8;
@@ -40,17 +41,18 @@ fn run_menu() -> ExitCode {
 
 fn start(profile: Profile) -> (Player, Keys) {
     let setup = Setup {
-        sound: sound(profile),
+        tone: tone(profile),
         volume: VOLUME,
         linger: DEFAULT_LINGER,
     };
     Player::start(DefaultOutput, setup)
 }
 
-fn sound(profile: Profile) -> Sound {
-    Sound {
+fn tone(profile: Profile) -> Tone {
+    Tone {
         profile,
         variation: 1.0,
+        reverb: true,
     }
 }
 
@@ -58,7 +60,7 @@ fn sound(profile: Profile) -> Sound {
 fn play_demo(profiles: &[Profile]) -> ExitCode {
     let (player, mut keys) = start(profiles[0]);
     for &profile in profiles {
-        player.set_sound(sound(profile));
+        player.set_tone(tone(profile));
         thread::sleep(Duration::from_millis(700));
         match player.status() {
             Some(status) => println!(

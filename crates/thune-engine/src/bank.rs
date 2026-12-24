@@ -14,6 +14,14 @@ pub(crate) fn sound_index(key: Key, phase: Phase) -> usize {
     key.index() * 2 + usize::from(phase == Phase::Up)
 }
 
+/// Everything that decides how a bank of sounds is rendered, apart from the sample rate.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tone {
+    pub profile: Profile,
+    pub variation: f64,
+    pub reverb: bool,
+}
+
 /// Every sound of one profile, rendered and ready to play.
 pub struct Bank {
     frames: Vec<Frame>,
@@ -23,7 +31,12 @@ pub struct Bank {
 
 impl Bank {
     /// Renders a down and an up sound for every key. Takes tens of milliseconds.
-    pub fn load(profile: Profile, variation: f64, sample_rate: u32) -> Self {
+    pub fn load(tone: Tone, sample_rate: u32) -> Self {
+        let Tone {
+            profile,
+            variation,
+            reverb,
+        } = tone;
         let sounds = Key::all().flat_map(|key| {
             [Phase::Down, Phase::Up].map(|phase| {
                 let press = Press {
@@ -32,6 +45,7 @@ impl Bank {
                     seed: SEED,
                     force: FORCE,
                     variation,
+                    reverb,
                     sample_rate,
                 };
                 render(profile, &press)

@@ -6,18 +6,20 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use thune::player::{Keys, Player, Setup, Sound};
+use thune::player::{Keys, Player, Setup};
+use thune_engine::Tone;
 use thune_synth::{Key, Phase, Profile};
 
 const LINGER: Duration = Duration::from_millis(500);
-const SOUND: Sound = Sound {
+const TONE: Tone = Tone {
     profile: Profile::Click,
     variation: 0.0,
+    reverb: true,
 };
 
 fn start(speakers: &FakeSpeakers) -> (Player, Keys) {
     let setup = Setup {
-        sound: SOUND,
+        tone: TONE,
         volume: 1.0,
         linger: LINGER,
     };
@@ -141,7 +143,7 @@ fn speakers_that_refuse_at_first_are_tried_again_on_the_next_strike() {
     let speakers = FakeSpeakers::new();
     speakers.hardware().refusals = 2;
     let setup = Setup {
-        sound: SOUND,
+        tone: TONE,
         volume: 1.0,
         linger: LINGER,
     };
@@ -162,7 +164,7 @@ fn speakers_that_refuse_at_first_are_tried_again_on_the_next_strike() {
 fn the_starting_volume_is_used() {
     let speakers = FakeSpeakers::new();
     let setup = Setup {
-        sound: SOUND,
+        tone: TONE,
         volume: 0.0,
         linger: LINGER,
     };
@@ -197,9 +199,9 @@ fn volume_and_profile_can_be_set_at_rest() {
     let (player, mut keys) = start(&speakers);
     let click = peak_of_strike(&speakers, &mut keys);
 
-    player.set_sound(Sound {
+    player.set_tone(Tone {
         profile: Profile::ThockyDeep,
-        ..SOUND
+        ..TONE
     });
     wait_for("the new profile", || {
         (peak_of_strike(&speakers, &mut keys) - click).abs() > 0.01

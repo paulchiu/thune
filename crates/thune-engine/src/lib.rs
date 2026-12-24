@@ -5,5 +5,5 @@ mod mailbox;
 mod mixer;
 mod voice;
 
-pub use bank::Bank;
+pub use bank::{Bank, Tone};
 pub use mixer::{MAX_VOICES, Mixer, Remote, Strike, Striker, connect};

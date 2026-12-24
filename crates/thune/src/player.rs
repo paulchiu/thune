@@ -11,8 +11,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use thune_engine::{Bank, Mixer, Remote, Strike, Striker, connect};
-use thune_synth::{Key, Phase, Profile};
+use thune_engine::{Bank, Mixer, Remote, Strike, Striker, Tone, connect};
+use thune_synth::{Key, Phase};
 
 use crate::bell::Bell;
 
@@ -53,15 +53,9 @@ pub trait Stream: Send {
     fn close(self: Box<Self>) -> Box<Mixer>;
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Sound {
-    pub profile: Profile,
-    pub variation: f64,
-}
-
 #[derive(Debug, Clone, Copy)]
 pub struct Setup {
-    pub sound: Sound,
+    pub tone: Tone,
     /// 0 to 1.
     pub volume: f32,
     /// How long the speakers stay awake after the last sound.
@@ -80,7 +74,7 @@ pub struct Status {
 const FALLBACK_RATE: u32 = 48_000;
 
 enum Command {
-    Sound(Sound),
+    Tone(Tone),
     Volume(f32),
     Reopen,
     Quit,
@@ -118,11 +112,10 @@ impl Keys {
 
 impl Player {
     pub fn start(mut speakers: impl Speakers, setup: Setup) -> (Player, Keys) {
-        let Sound { profile, variation } = setup.sound;
         let sample_rate = speakers
             .format()
             .map_or(FALLBACK_RATE, |format| format.sample_rate);
-        let (striker, remote, mixer) = connect(Bank::load(profile, variation, sample_rate));
+        let (striker, remote, mixer) = connect(Bank::load(setup.tone, sample_rate));
         remote.set_volume(setup.volume);
 
         let (commands, inbox) = mpsc::channel();
@@ -131,7 +124,7 @@ impl Player {
             speakers,
             remote,
             output: Output::Closed(mixer),
-            sound: setup.sound,
+            tone: setup.tone,
             sample_rate,
             linger: setup.linger,
             last_busy: Instant::now(),
@@ -157,8 +150,8 @@ impl Player {
         )
     }
 
-    pub fn set_sound(&self, sound: Sound) {
-        self.send(Command::Sound(sound));
+    pub fn set_tone(&self, tone: Tone) {
+        self.send(Command::Tone(tone));
     }
 
     pub fn set_volume(&self, volume: f32) {
@@ -205,7 +198,7 @@ struct Operator<S> {
     speakers: S,
     remote: Remote,
     output: Output,
-    sound: Sound,
+    tone: Tone,
     sample_rate: u32,
     linger: Duration,
     last_busy: Instant,
@@ -228,20 +221,20 @@ impl<S: Speakers> Operator<S> {
         }
     }
 
-    /// Carries out waiting commands. Only the last of several sounds is loaded.
+    /// Carries out waiting commands. Only the last of several tones is loaded.
     fn obey(&mut self) -> ControlFlow<()> {
-        let mut sound = self.sound;
+        let mut tone = self.tone;
         let mut reopen = false;
         for command in self.inbox.try_iter() {
             match command {
-                Command::Sound(new) => sound = new,
+                Command::Tone(new) => tone = new,
                 Command::Volume(volume) => self.remote.set_volume(volume),
                 Command::Reopen => reopen = true,
                 Command::Quit => return ControlFlow::Break(()),
             }
         }
-        if sound != self.sound {
-            self.sound = sound;
+        if tone != self.tone {
+            self.tone = tone;
             self.remote.load(self.bank());
         }
         if reopen {
@@ -335,7 +328,7 @@ impl<S: Speakers> Operator<S> {
     }
 
     fn bank(&self) -> Bank {
-        Bank::load(self.sound.profile, self.sound.variation, self.sample_rate)
+        Bank::load(self.tone, self.sample_rate)
     }
 
     fn report(&self) {
