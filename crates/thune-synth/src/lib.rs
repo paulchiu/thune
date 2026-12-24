@@ -11,3 +11,4 @@ mod rng;
 pub use key::Key;
 pub use profile::Profile;
 pub use render::{Phase, Press, Sound, render};
+pub use rng::Rng;
