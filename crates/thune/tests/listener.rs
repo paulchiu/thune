@@ -13,7 +13,7 @@ fn event(code: u16, flags: u64) -> CFRetained<CGEvent> {
     event
 }
 
-fn key(code: u16, kind: CGEventType) -> Option<(Key, Phase)> {
+fn sound(code: u16, kind: CGEventType) -> Option<(Key, Phase)> {
     sound_of(kind, &event(code, 0))
 }
 
@@ -34,11 +34,11 @@ fn keys_going_down_and_up_make_their_own_sounds() {
     ];
     for (code, name) in expected {
         assert!(
-            key(code, CGEventType::KeyDown) == Some((named(name), Phase::Down)),
+            sound(code, CGEventType::KeyDown) == Some((named(name), Phase::Down)),
             "{name}"
         );
         assert!(
-            key(code, CGEventType::KeyUp) == Some((named(name), Phase::Up)),
+            sound(code, CGEventType::KeyUp) == Some((named(name), Phase::Up)),
             "{name}"
         );
     }
@@ -49,8 +49,8 @@ fn every_key_on_the_board_can_be_reached() {
     let ordinary = (0..128).filter(|code| !(0x36..=0x3F).contains(code));
     let modifiers = 0x36..=0x3F;
     let reached: HashSet<Key> = ordinary
-        .filter_map(|code| key(code, CGEventType::KeyDown))
-        .chain(modifiers.filter_map(|code| key(code, CGEventType::FlagsChanged)))
+        .filter_map(|code| sound(code, CGEventType::KeyDown))
+        .chain(modifiers.filter_map(|code| sound(code, CGEventType::FlagsChanged)))
         .map(|(key, _)| key)
         .collect();
     let missing: Vec<usize> = Key::all()
@@ -82,16 +82,16 @@ fn left_and_right_modifiers_go_down_and_up_separately() {
         ("fn", 0x3F, 0x80_0000, 0x80_0000),
     ];
     for (name, code, own, either) in modifiers {
-        let sound = |flags| sound_of(CGEventType::FlagsChanged, &event(code, flags));
+        let changed = |flags| sound_of(CGEventType::FlagsChanged, &event(code, flags));
         assert!(
-            sound(own | either) == Some((named(name), Phase::Down)),
+            changed(own | either) == Some((named(name), Phase::Down)),
             "{name} down"
         );
-        assert!(sound(0) == Some((named(name), Phase::Up)), "{name} up");
+        assert!(changed(0) == Some((named(name), Phase::Up)), "{name} up");
         if own != either {
             // The other side of the pair is still held.
             assert!(
-                sound(either) == Some((named(name), Phase::Up)),
+                changed(either) == Some((named(name), Phase::Up)),
                 "{name} up alone"
             );
         }
@@ -110,7 +110,7 @@ fn caps_lock_makes_one_sound_per_press() {
 fn codes_that_are_not_keys_are_silent() {
     // The globe key sends 0xB3 as well as its own modifier change.
     for code in [0x80, 0xB3, 0xFFFF] {
-        assert_eq!(key(code, CGEventType::KeyDown), None);
+        assert_eq!(sound(code, CGEventType::KeyDown), None);
     }
 }
 
@@ -118,5 +118,5 @@ fn codes_that_are_not_keys_are_silent() {
 fn only_key_and_modifier_events_are_asked_for() {
     // Bits 10, 11 and 12 are key-down, key-up and flags-changed.
     assert_eq!(LISTENS_FOR, 0b1_1100_0000_0000);
-    assert_eq!(key(0x00, CGEventType::LeftMouseDown), None);
+    assert_eq!(sound(0x00, CGEventType::LeftMouseDown), None);
 }

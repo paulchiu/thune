@@ -145,18 +145,18 @@ pub fn sound_of(kind: CGEventType, event: &CGEvent) -> Option<(Key, Phase)> {
 
 /// Modifiers report every change the same way, so the flag for that one key says which it was.
 fn modifier_phase(code: usize, flags: u64) -> Option<Phase> {
-    let held = match code {
-        0x3B => 0x1,       // control
-        0x38 => 0x2,       // shift
-        0x3C => 0x4,       // right shift
-        0x37 => 0x8,       // command
-        0x36 => 0x10,      // right command
-        0x3A => 0x20,      // option
-        0x3D => 0x40,      // right option
-        0x3E => 0x2000,    // right control
-        0x3F => 0x80_0000, // fn
+    let held = match *CODES.get(code)? {
+        "control" => 0x1,
+        "shift" => 0x2,
+        "rshift" => 0x4,
+        "command" => 0x8,
+        "rcommand" => 0x10,
+        "option" => 0x20,
+        "roption" => 0x40,
+        "rcontrol" => 0x2000,
+        "fn" => 0x80_0000,
         // Caps lock reports once per press, on or off.
-        0x39 => return Some(Phase::Down),
+        "caps" => return Some(Phase::Down),
         _ => return None,
     };
     Some(if flags & held == 0 {
@@ -166,16 +166,15 @@ fn modifier_phase(code: usize, flags: u64) -> Option<Phase> {
     })
 }
 
-/// The key at each of Apple's virtual key codes. The rare codes left out sound like `section`,
-/// and codes past the end are not real keys.
+/// The key at each of Apple's virtual key codes. Codes past the end are not real keys.
 static KEYS: LazyLock<[Key; 128]> = LazyLock::new(|| {
     CODES.map(|name| {
-        Key::named(name)
-            .or(Key::named("section"))
-            .expect("a key named section")
+        let name = if name.is_empty() { "section" } else { name };
+        Key::named(name).expect("every name in the table is on the board")
     })
 });
 
+/// Names by key code. The rare codes left blank sound like `section`.
 #[rustfmt::skip]
 const CODES: [&str; 128] = [
     /* 00 */ "a", "s", "d", "f", "h", "g", "z", "x",
