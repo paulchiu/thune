@@ -287,7 +287,7 @@ impl Controller {
             |x, y, width, height| NSRect::new(NSPoint::new(x, y), NSSize::new(width, height));
 
         let label = NSTextField::labelWithString(&title, main);
-        label.setFrame(frame(24.0, 5.0, 66.0, 18.0));
+        label.setFrame(frame(28.0, 5.0, 66.0, 18.0));
         // SAFETY: every action passed in is a method of this class that takes the slider.
         let slider = unsafe {
             NSSlider::sliderWithValue_minValue_maxValue_target_action(
@@ -299,11 +299,11 @@ impl Controller {
                 main,
             )
         };
-        slider.setFrame(frame(92.0, 4.0, 134.0, 20.0));
+        slider.setFrame(frame(96.0, 4.0, 142.0, 20.0));
         slider.setContinuous(false);
         slider.setAccessibilityLabel(Some(&title));
 
-        let row = NSView::initWithFrame(NSView::alloc(main), frame(0.0, 0.0, 240.0, 28.0));
+        let row = NSView::initWithFrame(NSView::alloc(main), frame(0.0, 0.0, 254.0, 28.0));
         row.addSubview(&label);
         row.addSubview(&slider);
         let item = NSMenuItem::new(main);
