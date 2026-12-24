@@ -31,7 +31,7 @@ fn choices_are_still_there_after_a_restart() {
         profile: Profile::Marbly,
         volume: 0.25,
         variation: 0.5,
-        reverb: false,
+        reverb: true,
         mute_on_calls: false,
         muted_apps: vec![AppName {
             id: "com.example.app".into(),
@@ -83,8 +83,15 @@ fn volume_and_variation_stay_in_range() {
 }
 
 #[test]
-fn it_starts_on_at_a_moderate_volume_and_silent_on_calls() {
+fn it_starts_on_at_a_moderate_volume_without_reverb_and_silent_on_calls() {
     let settings = Settings::default();
+    assert!(!settings.reverb);
     assert!(settings.on && settings.mute_on_calls && settings.muted_apps.is_empty());
     assert!((0.3..0.9).contains(&settings.volume));
+}
+
+#[test]
+fn settings_from_before_the_reverb_switch_have_it_off_and_a_saved_choice_is_kept() {
+    assert!(!load(r#"{"profile": "creamy"}"#).reverb);
+    assert!(load(r#"{"reverb": true}"#).reverb);
 }
