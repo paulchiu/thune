@@ -1,4 +1,4 @@
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use thune_engine::{Bank, MAX_VOICES, Mixer, Remote, Strike, Striker, connect};
 use thune_synth::{Key, Phase, Press, Profile, render};
 
@@ -10,7 +10,7 @@ const WHOLE_SOUND: usize = 12_000;
 struct Rig {
     striker: Striker,
     remote: Remote,
-    mixer: Mixer,
+    mixer: Box<Mixer>,
 }
 
 impl Rig {
@@ -246,14 +246,15 @@ fn a_new_profile_plays_next_without_cutting_off_the_old_one() {
 #[test]
 fn the_last_profile_chosen_during_silence_wins() {
     let mut rig = Rig::new(Profile::ThockyDeep, 0.0);
+    let mut marbly = Rig::new(Profile::Marbly, 0.0);
     for profile in [Profile::Click, Profile::Creamy, Profile::Marbly] {
         rig.remote.load(Bank::load(profile, 0.0, RATE));
     }
-    rig.hit("f", Phase::Down);
-
-    let mut marbly = Rig::new(Profile::Marbly, 0.0);
-    marbly.hit("f", Phase::Down);
-    assert_eq!(rig.play(WHOLE_SOUND), marbly.play(WHOLE_SOUND));
+    let [heard, expected] = [&mut rig, &mut marbly].map(|rig| {
+        rig.hit("f", Phase::Down);
+        rig.play(WHOLE_SOUND)
+    });
+    assert_eq!(heard, expected);
 }
 
 #[test]
@@ -275,23 +276,29 @@ fn channels_beyond_two_stay_silent_and_mono_hears_both_sides() {
 
 #[test]
 fn a_second_change_waits_for_overlapping_sounds_to_finish() {
+    // Loaded up front, because a strike goes stale if a slow load comes between it and mixing.
+    let [second, third] = [Profile::Marbly, Profile::Click].map(|p| Bank::load(p, 0.0, RATE));
     let mut rig = Rig::new(Profile::ThockyDeep, 0.0);
     let mut deep = Rig::new(Profile::ThockyDeep, 0.0);
     let mut marbly = Rig::new(Profile::Marbly, 0.0);
     for rig in [&mut rig, &mut deep, &mut marbly] {
         rig.remote.set_volume(0.3);
         rig.play(BLOCK);
-        rig.hit("f", Phase::Down);
     }
+
+    rig.hit("f", Phase::Down);
     rig.play(BLOCK);
-    rig.remote.load(Bank::load(Profile::Marbly, 0.0, RATE));
+    rig.remote.load(second);
     rig.play(BLOCK);
     rig.hit("f", Phase::Down);
     rig.play(BLOCK);
-    rig.remote.load(Bank::load(Profile::Click, 0.0, RATE));
+    rig.remote.load(third);
     let both_ringing = rig.play(WHOLE_SOUND);
 
-    let (deep, marbly) = (deep.play(2 * WHOLE_SOUND), marbly.play(2 * WHOLE_SOUND));
+    let [deep, marbly] = [&mut deep, &mut marbly].map(|rig| {
+        rig.hit("f", Phase::Down);
+        rig.play(2 * WHOLE_SOUND)
+    });
     let expected: Vec<f32> = deep[3 * BLOCK..]
         .iter()
         .zip(&marbly[BLOCK..])
@@ -316,4 +323,82 @@ fn variation_can_change_while_sounds_play() {
     };
     assert!(presses_match(1.0, 0.0));
     assert!(!presses_match(0.0, 1.0));
+}
+
+#[test]
+fn a_strike_that_waited_too_long_is_dropped() {
+    let mut rig = Rig::new(Profile::Click, 0.0);
+    let key = Key::named("f").unwrap();
+    let ago = |ms| Instant::now() - Duration::from_millis(ms);
+    rig.striker.strike(Strike {
+        key,
+        phase: Phase::Down,
+        at: ago(2_000),
+    });
+    assert_eq!(loudest(&rig.play(WHOLE_SOUND)), 0.0);
+
+    // Waking the speakers can take this long, and that key should still be heard.
+    rig.striker.strike(Strike {
+        key,
+        phase: Phase::Down,
+        at: ago(200),
+    });
+    assert!(loudest(&rig.play(WHOLE_SOUND)) > 0.1);
+}
+
+#[test]
+fn the_mixer_is_busy_from_a_strike_until_its_sound_ends() {
+    let mut rig = Rig::new(Profile::Click, 1.0);
+    assert!(!rig.remote.is_busy());
+
+    // More than can sound at once, so some are cut short, plus more than the queue can hold.
+    for _ in 0..200 {
+        rig.hit("f", Phase::Down);
+    }
+    assert!(rig.remote.is_busy(), "strikes are waiting");
+    rig.play(10_000);
+    assert!(rig.remote.is_busy(), "sounds are still ringing");
+    rig.play(WHOLE_SOUND);
+    assert!(!rig.remote.is_busy());
+
+    let key = Key::named("f").unwrap();
+    let at = Instant::now() - Duration::from_secs(5);
+    rig.striker.strike(Strike {
+        key,
+        phase: Phase::Up,
+        at,
+    });
+    rig.play(BLOCK);
+    assert!(!rig.remote.is_busy(), "a dropped strike must not count");
+}
+
+#[test]
+fn a_reset_silences_everything_and_uses_the_new_bank() {
+    let mut rig = Rig::new(Profile::Click, 0.0);
+    rig.hit("f", Phase::Down);
+    rig.play(BLOCK);
+    rig.remote.load(Bank::load(Profile::Creamy, 0.0, RATE));
+    rig.mixer.reset(Bank::load(Profile::Marbly, 0.0, RATE));
+    assert!(!rig.remote.is_busy());
+    assert_eq!(loudest(&rig.play(BLOCK)), 0.0);
+
+    let mut marbly = Rig::new(Profile::Marbly, 0.0);
+    for rig in [&mut rig, &mut marbly] {
+        rig.hit("f", Phase::Down);
+    }
+    assert_eq!(rig.play(WHOLE_SOUND), marbly.play(WHOLE_SOUND));
+}
+
+#[test]
+fn the_wait_before_mixing_is_reported() {
+    let mut rig = Rig::new(Profile::Click, 0.0);
+    let at = Instant::now() - Duration::from_millis(40);
+    rig.striker.strike(Strike {
+        key: Key::named("f").unwrap(),
+        phase: Phase::Down,
+        at,
+    });
+    rig.play(BLOCK);
+    let waited = rig.striker.last_wait().as_millis();
+    assert!((40..140).contains(&waited), "{waited} ms");
 }

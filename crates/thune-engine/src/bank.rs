@@ -18,7 +18,6 @@ pub(crate) fn sound_index(key: Key, phase: Phase) -> usize {
 pub struct Bank {
     frames: Vec<Frame>,
     sound_length: usize,
-    sample_rate: u32,
     variation: f64,
 }
 
@@ -49,13 +48,8 @@ impl Bank {
         Self {
             frames,
             sound_length,
-            sample_rate,
             variation,
         }
-    }
-
-    pub fn sample_rate(&self) -> u32 {
-        self.sample_rate
     }
 
     pub fn bytes(&self) -> usize {
