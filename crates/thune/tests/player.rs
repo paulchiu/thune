@@ -33,7 +33,7 @@ fn start(speakers: &FakeSpeakers) -> (Player, Keys) {
 fn peak_of_strike(speakers: &FakeSpeakers, keys: &mut Keys) -> f32 {
     hit(keys);
     wait_for("the speakers to be awake", || speakers.hardware().playing);
-    speakers.listen();
+    while speakers.listen() > 0.0 {}
     hit(keys);
     speakers.listen()
 }

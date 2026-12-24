@@ -1,6 +1,6 @@
 //! The menu bar item. Shows what [`App`] says and passes choices back to it.
 
-use std::{any::Any, cell::RefCell, path::PathBuf};
+use std::{cell::RefCell, path::PathBuf};
 
 use objc2::{
     DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
@@ -21,11 +21,11 @@ use thune_synth::Profile;
 
 use crate::{
     app::App,
-    listener::{self, Listener},
-    notice::{Situation, notice},
+    listener::{self, Deaf},
+    notice::notice,
     settings::AppName,
     speakers::DefaultOutput,
-    system,
+    system::ThisMac,
 };
 
 const INPUT_MONITORING: &str =
@@ -37,16 +37,7 @@ pub fn run(settings: PathBuf) {
     let application = NSApplication::sharedApplication(main);
     application.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
 
-    let listen = |on_key| {
-        let listener = Listener::start(on_key).ok()?;
-        Some(Box::new(listener) as Box<dyn Any>)
-    };
-    let app = App::new(
-        DefaultOutput,
-        settings,
-        Box::new(listen),
-        system::is_microphone_in_use,
-    );
+    let app = App::new(DefaultOutput, settings, ThisMac);
     let _controller = Controller::new(app, main);
     application.run();
 }
@@ -68,7 +59,7 @@ define_class!(
     unsafe impl NSMenuDelegate for Controller {
         #[unsafe(method(menuNeedsUpdate:))]
         fn menu_needs_update(&self, menu: &NSMenu) {
-            self.ivars().app.borrow_mut().listen_if_allowed();
+            self.ivars().app.borrow_mut().check_listening();
             self.show_state();
             self.fill(menu);
         }
@@ -133,7 +124,7 @@ define_class!(
                 .and_then(|app| app.downcast::<NSRunningApplication>().ok());
             self.change(|app| {
                 app.front_app_changed(front.as_deref().and_then(name_of));
-                app.listen_if_allowed();
+                app.check_listening();
             });
         }
     }
@@ -181,12 +172,16 @@ impl Controller {
         this
     }
 
+    pub fn menu(&self) -> Option<Retained<NSMenu>> {
+        self.ivars().status_item.menu(self.mtm())
+    }
+
     fn change(&self, change: impl FnOnce(&mut App)) {
         change(&mut self.ivars().app.borrow_mut());
         self.show_state();
     }
 
-    /// Dims the icon when no key can be heard.
+    /// Dims the icon while Thune isn't listening.
     fn show_state(&self) {
         if let Some(button) = self.ivars().status_item.button(self.mtm()) {
             button.setAppearsDisabled(!self.ivars().app.borrow().is_listening());
@@ -194,22 +189,16 @@ impl Controller {
     }
 
     /// Replaces the menu's items with ones that match how things are now.
-    pub fn fill(&self, menu: &NSMenu) {
+    fn fill(&self, menu: &NSMenu) {
         let app = self.ivars().app.borrow();
         let settings = app.settings();
         let separate = || menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
         menu.removeAllItems();
 
-        let situation = Situation {
-            on: settings.on,
-            listening: app.is_listening(),
-            secure_input: system::is_secure_input_on(),
-            on_call: settings.mute_on_calls && system::is_microphone_in_use(),
-            muted_app: app.muted_app_in_front().map(|app| app.name.clone()),
-        };
+        let situation = app.situation();
         if let Some(notice) = notice(&situation) {
             self.add(menu, &notice, None);
-            if !situation.listening {
+            if situation.deaf == Some(Deaf::NotAllowed) {
                 self.add(menu, "Allow Input Monitoring…", Some(sel!(allow:)));
             }
             separate();

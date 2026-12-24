@@ -1,12 +1,14 @@
 mod fakes;
 
-use fakes::FakeSpeakers;
-use objc2::{MainThreadMarker, rc::Retained};
-use objc2_app_kit::{NSApplication, NSMenu, NSSlider};
-use objc2_foundation::NSString;
-use std::any::Any;
+use fakes::{FakeMac, FakeSpeakers};
+use objc2::{MainThreadMarker, rc::Retained, runtime::AnyObject};
+use objc2_app_kit::{
+    NSApplication, NSMenu, NSMenuDelegate, NSRunningApplication, NSSlider, NSWorkspace,
+    NSWorkspaceApplicationKey, NSWorkspaceDidActivateApplicationNotification,
+};
+use objc2_foundation::{NSDictionary, NSString};
 use thune::{
-    app::{App, OnKey},
+    app::App,
     menu::Controller,
     settings::{AppName, Settings},
 };
@@ -39,29 +41,49 @@ fn main() {
     NSApplication::sharedApplication(main);
     let path =
         std::env::temp_dir().join(format!("thune-menu-{}/settings.json", std::process::id()));
-    let listen = |_: OnKey| Some(Box::new(()) as Box<dyn Any>);
-    let mut app = App::new(FakeSpeakers::new(), path.clone(), Box::new(listen), || {
-        false
-    });
-    let notes = AppName {
-        id: "notes".into(),
-        name: "Notes".into(),
-    };
-    app.front_app_changed(Some(notes.clone()));
-    app.mute_front_app();
-    let controller = Controller::new(app, main);
+    let mac = FakeMac::new();
+    let controller = Controller::new(
+        App::new(FakeSpeakers::new(), path.clone(), mac.clone()),
+        main,
+    );
 
-    let menu = NSMenu::new(main);
-    menu.setAutoenablesItems(false);
+    let menu = controller.menu().expect("the icon has a menu");
     let open = || {
-        controller.fill(&menu);
+        menu.delegate()
+            .expect("the menu asks for its items")
+            .menuNeedsUpdate(&menu);
         &*menu
     };
+    let has =
+        |menu: &NSMenu, title: &str| menu.indexOfItemWithTitle(&NSString::from_str(title)) >= 0;
     let mute_rules = || {
         let item = open().itemWithTitle(&NSString::from_str("Mute")).unwrap();
         assert!(item.isEnabled(), "the mute rules can't be reached");
         item.submenu().unwrap()
     };
+
+    let finder = NSRunningApplication::runningApplicationsWithBundleIdentifier(
+        &NSString::from_str("com.apple.finder"),
+    );
+    let finder = finder.firstObject().expect("Finder is running");
+    // SAFETY: the same key, value and centre that AppKit uses, within this process only.
+    unsafe {
+        let info = NSDictionary::<NSString, AnyObject>::from_slices(
+            &[NSWorkspaceApplicationKey],
+            &[&**finder],
+        );
+        NSWorkspace::sharedWorkspace()
+            .notificationCenter()
+            .postNotificationName_object_userInfo(
+                NSWorkspaceDidActivateApplicationNotification,
+                None,
+                Some(info.cast_unchecked()),
+            );
+    }
+    let name = finder.localizedName().unwrap().to_string();
+    let in_finder = format!("In {name}");
+    choose(&mute_rules(), &in_finder);
+    assert!(has(open(), &format!("Muted in {name}")));
 
     choose(open(), "Creamy");
     choose(open(), "Play Sounds");
@@ -74,11 +96,14 @@ fn main() {
         volume: 0.25,
         variation: 0.5,
         mute_on_calls: false,
-        muted_apps: vec![notes],
+        muted_apps: vec![AppName {
+            id: "com.apple.finder".into(),
+            name,
+        }],
     };
     assert_eq!(Settings::load(&path), expected);
 
-    choose(&mute_rules(), "In Notes");
+    choose(&mute_rules(), &in_finder);
     choose(open(), "Play Sounds");
     assert_eq!(
         Settings::load(&path),
@@ -88,5 +113,10 @@ fn main() {
             ..expected
         }
     );
-    println!("the menu changes and saves every setting ... ok");
+
+    assert!(!has(open(), "Allow Input Monitoring…"));
+    mac.goings().allowed = false;
+    assert!(has(open(), "Input Monitoring is off") && has(open(), "Allow Input Monitoring…"));
+
+    println!("test the menu changes and saves every setting ... ok");
 }

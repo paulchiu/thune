@@ -11,14 +11,22 @@ use thune_synth::{Key, Phase};
 
 use crate::{
     gate::Gate,
+    listener::Deaf,
+    notice::Situation,
     player::{DEFAULT_LINGER, Keys, Player, Setup, Sound, Speakers},
     settings::{AppName, Settings},
 };
 
 pub type OnKey = Box<dyn FnMut(Key, Phase) + Send>;
 
-/// Starts listening for keys until the result is dropped, or gives nothing if that isn't allowed.
-pub type Listen = Box<dyn Fn(OnKey) -> Option<Box<dyn Any>>>;
+/// What the app needs to know from macOS.
+pub trait Mac: Send + Sync + 'static {
+    fn may_listen(&self) -> bool;
+    /// Passes on every key until the result is dropped.
+    fn listen(&self, on_key: OnKey) -> Result<Box<dyn Any>, Deaf>;
+    fn is_microphone_in_use(&self) -> bool;
+    fn is_secure_input_on(&self) -> bool;
+}
 
 /// How often the microphone may be checked while keys are arriving.
 const CHECK_MICROPHONE_EVERY: Duration = Duration::from_secs(2);
@@ -29,19 +37,21 @@ pub struct App {
     player: Player,
     keys: Arc<Mutex<Keys>>,
     gate: Arc<Gate>,
-    listen: Listen,
-    listening: Option<Box<dyn Any>>,
+    mac: Arc<dyn Mac>,
+    listening: Result<Box<dyn Any>, Deaf>,
+    unsaved: bool,
     front: Option<AppName>,
 }
 
 impl App {
     /// Starts with the settings saved at this path, listening if they and macOS allow it.
-    pub fn new(
-        speakers: impl Speakers,
-        path: PathBuf,
-        listen: Listen,
-        microphone_in_use: impl Fn() -> bool + Send + 'static,
-    ) -> Self {
+    pub fn new(speakers: impl Speakers, path: PathBuf, mac: impl Mac) -> Self {
+        let mac: Arc<dyn Mac> = Arc::new(mac);
+        let microphone = Arc::clone(&mac);
+        let gate = Gate::new(
+            move || microphone.is_microphone_in_use(),
+            CHECK_MICROPHONE_EVERY,
+        );
         let settings = Settings::load(&path);
         let setup = Setup {
             sound: sound(&settings),
@@ -54,9 +64,10 @@ impl App {
             path,
             player,
             keys: Arc::new(Mutex::new(keys)),
-            gate: Arc::new(Gate::new(microphone_in_use, CHECK_MICROPHONE_EVERY)),
-            listen,
-            listening: None,
+            gate: Arc::new(gate),
+            mac,
+            listening: Err(Deaf::NotAllowed),
+            unsaved: false,
             front: None,
         };
         app.apply();
@@ -71,28 +82,38 @@ impl App {
     pub fn change(&mut self, change: impl FnOnce(&mut Settings)) {
         change(&mut self.settings);
         self.apply();
-        if let Err(error) = self.settings.save(&self.path) {
-            eprintln!("Thune could not save its settings: {error}");
-        }
+        self.unsaved = self.settings.save(&self.path).is_err();
     }
 
     pub fn is_listening(&self) -> bool {
-        self.listening.is_some()
+        self.listening.is_ok()
     }
 
-    /// Starts listening if Thune is on and has not been able to until now.
-    pub fn listen_if_allowed(&mut self) {
-        if !self.settings.on || self.is_listening() {
-            return;
+    /// Starts or stops listening to match the settings and what macOS allows now.
+    pub fn check_listening(&mut self) {
+        if !self.settings.on || !self.mac.may_listen() {
+            self.listening = Err(Deaf::NotAllowed);
+        } else if !self.is_listening() {
+            let (keys, gate) = (Arc::clone(&self.keys), Arc::clone(&self.gate));
+            self.listening = self.mac.listen(Box::new(move |key, phase| {
+                if gate.admits() {
+                    keys.lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .strike(key, phase);
+                }
+            }));
         }
-        let (keys, gate) = (Arc::clone(&self.keys), Arc::clone(&self.gate));
-        self.listening = (self.listen)(Box::new(move |key, phase| {
-            if gate.admits() {
-                keys.lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .strike(key, phase);
-            }
-        }));
+    }
+
+    pub fn situation(&self) -> Situation {
+        Situation {
+            on: self.settings.on,
+            deaf: self.listening.as_ref().err().copied(),
+            secure_input: self.mac.is_secure_input_on(),
+            on_call: self.settings.mute_on_calls && self.mac.is_microphone_in_use(),
+            muted_app: self.muted_app_in_front().map(|app| app.name.clone()),
+            unsaved: self.unsaved,
+        }
     }
 
     pub fn front_app_changed(&mut self, front: Option<AppName>) {
@@ -134,11 +155,7 @@ impl App {
         self.gate.mute_on_calls(self.settings.mute_on_calls);
         self.gate
             .mute_front_app(self.muted_app_in_front().is_some());
-        if self.settings.on {
-            self.listen_if_allowed();
-        } else {
-            self.listening = None;
-        }
+        self.check_listening();
     }
 }
 

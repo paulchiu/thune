@@ -1,50 +1,17 @@
 mod fakes;
 
-use fakes::{FakeSpeakers, wait_for};
+use fakes::{FakeMac, FakeSpeakers, wait_for};
 use std::{
-    any::Any,
+    fs,
     path::PathBuf,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
-    },
+    sync::atomic::{AtomicUsize, Ordering::SeqCst},
 };
-use thune::{
-    app::{App, OnKey},
-    settings::AppName,
-};
-use thune_synth::{Key, Phase, Profile};
-
-/// Stand-in for the event tap: the test makes up the keys.
-#[derive(Clone, Default)]
-struct Keyboard {
-    allowed: Arc<AtomicBool>,
-    heard_by: Arc<Mutex<Option<OnKey>>>,
-}
-
-struct Listening(Keyboard);
-
-impl Drop for Listening {
-    fn drop(&mut self) {
-        self.0.heard_by.lock().unwrap().take();
-    }
-}
-
-impl Keyboard {
-    fn is_heard(&self) -> bool {
-        self.heard_by.lock().unwrap().is_some()
-    }
-
-    fn press(&self) {
-        if let Some(on_key) = &mut *self.heard_by.lock().unwrap() {
-            on_key(Key::named("f").unwrap(), Phase::Down);
-        }
-    }
-}
+use thune::{app::App, listener::Deaf, notice::notice, settings::AppName};
+use thune_synth::Profile;
 
 struct Rig {
     app: App,
-    keyboard: Keyboard,
+    mac: FakeMac,
     speakers: FakeSpeakers,
     path: PathBuf,
 }
@@ -59,25 +26,16 @@ impl Rig {
         );
         Self::at(
             std::env::temp_dir().join(folder).join("settings.json"),
-            true,
+            FakeMac::new(),
         )
     }
 
-    fn at(path: PathBuf, allowed: bool) -> Self {
-        let keyboard = Keyboard::default();
-        keyboard.allowed.store(allowed, SeqCst);
+    fn at(path: PathBuf, mac: FakeMac) -> Self {
         let speakers = FakeSpeakers::new();
-        let tap = keyboard.clone();
-        let listen = move |on_key: OnKey| {
-            tap.allowed.load(SeqCst).then(|| {
-                *tap.heard_by.lock().unwrap() = Some(on_key);
-                Box::new(Listening(tap.clone())) as Box<dyn Any>
-            })
-        };
-        let app = App::new(speakers.clone(), path.clone(), Box::new(listen), || false);
+        let app = App::new(speakers.clone(), path.clone(), mac.clone());
         Self {
             app,
-            keyboard,
+            mac,
             speakers,
             path,
         }
@@ -85,22 +43,26 @@ impl Rig {
 
     /// How loud one key press is.
     fn press(&self) -> f32 {
-        self.keyboard.press();
+        self.mac.press();
         wait_for("the speakers to wake", || self.speakers.hardware().playing);
-        self.speakers.listen();
-        self.keyboard.press();
+        while self.speakers.listen() > 0.0 {}
+        self.mac.press();
         self.speakers.listen()
+    }
+
+    fn notice(&self) -> Option<String> {
+        notice(&self.app.situation())
     }
 }
 
 #[test]
 fn turning_it_off_stops_listening_altogether() {
     let mut rig = Rig::new();
-    assert!(rig.app.is_listening() && rig.keyboard.is_heard());
+    assert!(rig.app.is_listening() && rig.mac.is_heard());
     assert!(rig.press() > 0.05);
 
     rig.app.change(|settings| settings.on = false);
-    assert!(!rig.app.is_listening() && !rig.keyboard.is_heard());
+    assert!(!rig.app.is_listening() && !rig.mac.is_heard());
 
     rig.app.change(|settings| settings.on = true);
     assert!(rig.app.is_listening());
@@ -117,7 +79,7 @@ fn choices_are_heard_on_the_next_key_and_survive_a_restart() {
     rig.app.change(|settings| settings.volume = 0.0);
     wait_for("silence", || rig.press() == 0.0);
 
-    let again = Rig::at(rig.path.clone(), true);
+    let again = Rig::at(rig.path.clone(), FakeMac::new());
     assert_eq!(again.app.settings(), rig.app.settings());
     assert_eq!(again.app.settings().profile, Profile::Click);
     assert_eq!(again.press(), 0.0);
@@ -127,19 +89,81 @@ fn choices_are_heard_on_the_next_key_and_survive_a_restart() {
 fn a_saved_off_stays_off() {
     let mut rig = Rig::new();
     rig.app.change(|settings| settings.on = false);
-    let mut again = Rig::at(rig.path.clone(), true);
-    again.app.listen_if_allowed();
+    let mut again = Rig::at(rig.path.clone(), FakeMac::new());
+    again.app.check_listening();
     assert!(!again.app.is_listening());
 }
 
 #[test]
-fn it_starts_listening_once_allowed() {
-    let mut rig = Rig::at(Rig::new().path, false);
+fn it_follows_the_permission_as_it_comes_and_goes() {
+    let mac = FakeMac::new();
+    mac.goings().allowed = false;
+    let mut rig = Rig::at(Rig::new().path, mac);
     assert!(!rig.app.is_listening());
-    rig.keyboard.allowed.store(true, SeqCst);
-    rig.app.listen_if_allowed();
-    assert!(rig.app.is_listening());
+    assert_eq!(rig.notice().as_deref(), Some("Input Monitoring is off"));
+
+    rig.mac.goings().allowed = true;
+    rig.app.check_listening();
+    assert_eq!(rig.notice(), None);
     assert!(rig.press() > 0.05);
+
+    rig.mac.goings().allowed = false;
+    rig.app.check_listening();
+    assert!(!rig.mac.is_heard());
+    assert_eq!(rig.notice().as_deref(), Some("Input Monitoring is off"));
+}
+
+#[test]
+fn a_refusal_is_not_mistaken_for_a_missing_permission() {
+    let mac = FakeMac::new();
+    mac.goings().refuses = true;
+    let rig = Rig::at(Rig::new().path, mac);
+    assert_eq!(rig.app.situation().deaf, Some(Deaf::Refused));
+}
+
+#[test]
+fn a_call_is_silent_unless_that_rule_is_off() {
+    let mut rig = Rig::new();
+    assert!(rig.press() > 0.05);
+    rig.mac.goings().microphone = true;
+    wait_for("the call to be noticed", || rig.press() == 0.0);
+    assert_eq!(
+        rig.notice().as_deref(),
+        Some("Muted: the microphone is in use")
+    );
+
+    rig.app.change(|settings| settings.mute_on_calls = false);
+    assert_eq!(rig.notice(), None);
+    assert!(rig.press() > 0.05);
+}
+
+#[test]
+fn variation_makes_the_same_key_differ_from_press_to_press() {
+    let differs = |variation| {
+        let mut rig = Rig::new();
+        rig.app.change(|settings| settings.variation = variation);
+        // Lets the change finish loading, which happens in order.
+        rig.app.change(|settings| settings.volume = 0.0);
+        wait_for("the change", || rig.press() == 0.0);
+        rig.app.change(|settings| settings.volume = 1.0);
+        wait_for("sound", || rig.press() > 0.0);
+        let first = rig.press();
+        (0..8).any(|_| (rig.press() - first).abs() > 1e-4)
+    };
+    assert!(differs(1.0));
+    assert!(!differs(0.0));
+}
+
+#[test]
+fn a_failed_save_is_mentioned() {
+    let mut rig = Rig::new();
+    let folder = rig.path.parent().unwrap();
+    fs::write(folder, "a file where the folder should go").unwrap();
+    rig.app.change(|settings| settings.volume = 0.1);
+    assert_eq!(rig.notice().as_deref(), Some("Settings could not be saved"));
+    fs::remove_file(folder).unwrap();
+    rig.app.change(|settings| settings.volume = 0.2);
+    assert_eq!(rig.notice(), None);
 }
 
 #[test]

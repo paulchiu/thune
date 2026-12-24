@@ -13,8 +13,8 @@ use crate::bell::Bell;
 
 /// Stays silent in muted apps and on calls.
 ///
-/// Asking about the microphone is slow, so a thread does it, and only while keys are arriving.
-/// The first key after a call starts may therefore still be heard.
+/// Asking about the microphone is slow, so a thread does it while keys arrive, and the answer can
+/// be out of date by one interval.
 pub struct Gate {
     shared: Arc<Shared>,
     started: Instant,

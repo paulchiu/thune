@@ -1,6 +1,6 @@
 //! Questions for macOS about what else is going on.
 
-use std::{ffi::c_void, mem::size_of, ptr};
+use std::{any::Any, ffi::c_void, mem::size_of, ptr};
 
 use objc2_core_audio::{
     AudioObjectGetPropertyData, AudioObjectGetPropertyDataSize, AudioObjectID,
@@ -9,25 +9,43 @@ use objc2_core_audio::{
     kAudioObjectPropertyScopeGlobal, kAudioObjectSystemObject, kAudioProcessPropertyIsRunningInput,
 };
 
+use crate::{
+    app::{Mac, OnKey},
+    listener::{self, Deaf, Listener},
+};
+
+/// The Mac this is running on.
+pub struct ThisMac;
+
+impl Mac for ThisMac {
+    fn may_listen(&self) -> bool {
+        listener::is_allowed()
+    }
+
+    fn listen(&self, on_key: OnKey) -> Result<Box<dyn Any>, Deaf> {
+        Ok(Box::new(Listener::start(on_key)?))
+    }
+
+    /// Whether any app is recording sound. Thune never does. Takes about 10 ms.
+    fn is_microphone_in_use(&self) -> bool {
+        numbers(
+            kAudioObjectSystemObject as AudioObjectID,
+            kAudioHardwarePropertyProcessObjectList,
+        )
+        .into_iter()
+        .any(|process| numbers(process, kAudioProcessPropertyIsRunningInput) == [1])
+    }
+
+    /// Whether an app, usually for a password field, is keeping key presses from everyone else.
+    fn is_secure_input_on(&self) -> bool {
+        // SAFETY: takes nothing and only reads a flag.
+        unsafe { IsSecureEventInputEnabled() != 0 }
+    }
+}
+
 #[link(name = "Carbon", kind = "framework")]
 unsafe extern "C" {
     fn IsSecureEventInputEnabled() -> u8;
-}
-
-/// Whether an app, usually for a password field, is keeping key presses from everyone else.
-pub fn is_secure_input_on() -> bool {
-    // SAFETY: takes nothing and only reads a flag.
-    unsafe { IsSecureEventInputEnabled() != 0 }
-}
-
-/// Whether any app is recording sound. Thune never does. Takes about 10 ms.
-pub fn is_microphone_in_use() -> bool {
-    numbers(
-        kAudioObjectSystemObject as AudioObjectID,
-        kAudioHardwarePropertyProcessObjectList,
-    )
-    .into_iter()
-    .any(|process| numbers(process, kAudioProcessPropertyIsRunningInput) == [1])
 }
 
 /// Reads a Core Audio property made of 32-bit numbers. Empty if it can't be read.

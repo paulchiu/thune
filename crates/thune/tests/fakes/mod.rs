@@ -1,12 +1,18 @@
 #![allow(dead_code, reason = "each test file uses part of this")]
 
 use std::{
+    any::Any,
     sync::{Arc, Mutex, MutexGuard, mpsc},
     thread,
     time::{Duration, Instant},
 };
 use thune::player::{Format, Speakers, Stream};
+use thune::{
+    app::{Mac, OnKey},
+    listener::Deaf,
+};
 use thune_engine::Mixer;
+use thune_synth::{Key, Phase};
 
 /// Stand-in speakers that the test plays by hand, so nothing is heard and nothing is timed.
 #[derive(Clone)]
@@ -141,5 +147,75 @@ pub fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
             "gave up waiting for {what}"
         );
         thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// A stand-in Mac: the test makes up the keys and everything else going on.
+#[derive(Clone)]
+pub struct FakeMac(Arc<Mutex<Goings>>);
+
+pub struct Goings {
+    pub allowed: bool,
+    pub refuses: bool,
+    pub microphone: bool,
+    pub secure_input: bool,
+    on_key: Option<OnKey>,
+}
+
+struct Listening(FakeMac);
+
+impl Drop for Listening {
+    fn drop(&mut self) {
+        self.0.goings().on_key = None;
+    }
+}
+
+impl FakeMac {
+    pub fn new() -> Self {
+        Self(Arc::new(Mutex::new(Goings {
+            allowed: true,
+            refuses: false,
+            microphone: false,
+            secure_input: false,
+            on_key: None,
+        })))
+    }
+
+    pub fn goings(&self) -> MutexGuard<'_, Goings> {
+        self.0.lock().unwrap()
+    }
+
+    pub fn is_heard(&self) -> bool {
+        self.goings().on_key.is_some()
+    }
+
+    pub fn press(&self) {
+        let on_key = self.goings().on_key.take();
+        if let Some(mut on_key) = on_key {
+            on_key(Key::named("f").unwrap(), Phase::Down);
+            self.goings().on_key = Some(on_key);
+        }
+    }
+}
+
+impl Mac for FakeMac {
+    fn may_listen(&self) -> bool {
+        self.goings().allowed
+    }
+
+    fn listen(&self, on_key: OnKey) -> Result<Box<dyn Any>, Deaf> {
+        if self.goings().refuses {
+            return Err(Deaf::Refused);
+        }
+        self.goings().on_key = Some(on_key);
+        Ok(Box::new(Listening(self.clone())))
+    }
+
+    fn is_microphone_in_use(&self) -> bool {
+        self.goings().microphone
+    }
+
+    fn is_secure_input_on(&self) -> bool {
+        self.goings().secure_input
     }
 }

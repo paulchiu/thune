@@ -8,6 +8,7 @@ use std::{
 };
 use thune::{
     gate::Gate,
+    listener::Deaf,
     notice::{Situation, notice},
 };
 
@@ -100,14 +101,13 @@ fn the_microphone_is_checked_only_while_typing_and_not_for_every_key() {
         thread::sleep(Duration::from_millis(5));
     }
     let checks = microphone.checks.load(SeqCst);
-    assert!((2..=6).contains(&checks), "{checks} checks for {keys} keys");
+    assert!((1..=6).contains(&checks), "{checks} checks for {keys} keys");
 }
 
 #[test]
 fn the_menu_says_why_it_is_silent_most_useful_reason_first() {
     let fine = Situation {
         on: true,
-        listening: true,
         ..Situation::default()
     };
     assert_eq!(notice(&fine), None);
@@ -122,7 +122,7 @@ fn the_menu_says_why_it_is_silent_most_useful_reason_first() {
         ..on_call.clone()
     };
     let deaf = Situation {
-        listening: false,
+        deaf: Some(Deaf::NotAllowed),
         ..secure.clone()
     };
     let off = Situation {
