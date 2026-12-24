@@ -275,23 +275,29 @@ fn channels_beyond_two_stay_silent_and_mono_hears_both_sides() {
 
 #[test]
 fn a_second_change_waits_for_overlapping_sounds_to_finish() {
+    // Loaded up front, because a strike goes stale if a slow load comes between it and mixing.
+    let [second, third] = [Profile::Marbly, Profile::Click].map(|p| Bank::load(p, 0.0, RATE));
     let mut rig = Rig::new(Profile::ThockyDeep, 0.0);
     let mut deep = Rig::new(Profile::ThockyDeep, 0.0);
     let mut marbly = Rig::new(Profile::Marbly, 0.0);
     for rig in [&mut rig, &mut deep, &mut marbly] {
         rig.remote.set_volume(0.3);
         rig.play(BLOCK);
-        rig.hit("f", Phase::Down);
     }
+
+    rig.hit("f", Phase::Down);
     rig.play(BLOCK);
-    rig.remote.load(Bank::load(Profile::Marbly, 0.0, RATE));
+    rig.remote.load(second);
     rig.play(BLOCK);
     rig.hit("f", Phase::Down);
     rig.play(BLOCK);
-    rig.remote.load(Bank::load(Profile::Click, 0.0, RATE));
+    rig.remote.load(third);
     let both_ringing = rig.play(WHOLE_SOUND);
 
-    let (deep, marbly) = (deep.play(2 * WHOLE_SOUND), marbly.play(2 * WHOLE_SOUND));
+    let [deep, marbly] = [&mut deep, &mut marbly].map(|rig| {
+        rig.hit("f", Phase::Down);
+        rig.play(2 * WHOLE_SOUND)
+    });
     let expected: Vec<f32> = deep[3 * BLOCK..]
         .iter()
         .zip(&marbly[BLOCK..])

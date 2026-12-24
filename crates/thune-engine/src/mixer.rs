@@ -42,7 +42,7 @@ impl Striker {
         // Counted first, so the mixer can never finish a strike before it was counted.
         self.shared.unfinished.fetch_add(1, Ordering::SeqCst);
         if self.strikes.push(strike).is_err() {
-            self.shared.finish(1);
+            self.shared.finish_one();
         }
     }
 
@@ -63,8 +63,8 @@ struct Shared {
 }
 
 impl Shared {
-    fn finish(&self, strikes: usize) {
-        self.unfinished.fetch_sub(strikes, Ordering::SeqCst);
+    fn finish_one(&self) {
+        self.unfinished.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -149,14 +149,25 @@ pub fn connect(bank: Bank) -> (Striker, Remote, Box<Mixer>) {
 }
 
 impl Mixer {
-    /// Silences everything and moves straight to this bank, for a change of sample rate.
+    /// Cuts off every sound. Strikes still waiting are kept.
+    pub fn silence_all(&mut self) {
+        (0..MAX_VOICES).for_each(|slot| self.silence(slot));
+    }
+
+    /// Drops every strike still waiting.
+    pub fn forget_strikes(&mut self) {
+        while self.strikes.pop().is_ok() {
+            self.shared.finish_one();
+        }
+    }
+
+    /// Cuts off every sound and moves straight to this bank, for a change of sample rate.
     /// Not for the audio thread: it frees memory.
     pub fn reset(&mut self, bank: Bank) {
+        self.silence_all();
         drop(self.shared.next_bank.take());
         self.banks = [Some(Box::new(bank)), None];
         self.current = 0;
-        let sounding = self.voices.iter_mut().filter_map(Option::take).count();
-        self.shared.finish(sounding);
     }
 
     /// Fills one block of interleaved samples.
@@ -170,7 +181,7 @@ impl Mixer {
             if waited < STALE {
                 self.start(strike);
             } else {
-                self.shared.finish(1);
+                self.shared.finish_one();
             }
         }
 
@@ -216,37 +227,41 @@ impl Mixer {
 
     /// Starts a voice in a free slot, or in place of the oldest one.
     fn start(&mut self, strike: Strike) {
-        let Some(bank) = &self.banks[self.current] else {
-            return;
-        };
         let slot = (0..MAX_VOICES)
             .min_by_key(|&i| self.voices[i].as_ref().map(|voice| voice.born))
             .unwrap_or(0);
+        self.silence(slot);
+
+        let variation = self.banks[self.current]
+            .as_ref()
+            .map_or(0.0, |bank| bank.variation());
         let sound = sound_index(strike.key, strike.phase);
-        if self.voices[slot].is_some() {
-            self.shared.finish(1);
-        }
         self.voices[slot] = Some(Voice::new(
             self.current,
             sound,
             self.struck,
-            bank.variation(),
+            variation,
             &mut self.rand,
         ));
         self.struck += 1;
     }
 
+    fn silence(&mut self, slot: usize) {
+        if self.voices[slot].take().is_some() {
+            self.shared.finish_one();
+        }
+    }
+
     fn next_frame(&mut self) -> Frame {
         let mut sum = [0.0; 2];
-        for slot in &mut self.voices {
-            let Some(voice) = slot else { continue };
+        for slot in 0..MAX_VOICES {
+            let Some(voice) = &mut self.voices[slot] else {
+                continue;
+            };
             let bank = self.banks[voice.bank].as_ref();
             match bank.and_then(|bank| voice.next(bank)) {
                 Some([left, right]) => sum = [sum[0] + left, sum[1] + right],
-                None => {
-                    *slot = None;
-                    self.shared.finish(1);
-                }
+                None => self.silence(slot),
             }
         }
         sum

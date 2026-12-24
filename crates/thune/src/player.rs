@@ -7,15 +7,20 @@ use std::{
         Arc, Mutex, PoisonError,
         mpsc::{self, Receiver, Sender},
     },
-    thread::{self, JoinHandle, Thread},
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
 use thune_engine::{Bank, Mixer, Remote, Strike, Striker, connect};
 use thune_synth::{Key, Phase, Profile};
 
+use crate::bell::Bell;
+
 /// Waking the speakers makes a key about 35 ms late, so they stay awake through short pauses.
 pub const DEFAULT_LINGER: Duration = Duration::from_secs(10);
+
+/// How often to look for a new sample rate while typing. Each look takes about half a millisecond.
+const CHECK_EVERY: Duration = Duration::from_secs(1);
 
 /// What an output device wants to be fed.
 #[derive(Debug, Clone, PartialEq)]
@@ -30,13 +35,13 @@ pub trait Speakers: Send + 'static {
     /// The current output device, or nothing if there isn't one.
     fn format(&mut self) -> Option<Format>;
 
-    /// Opens a paused stream fed by the mixer. Gives the mixer back if that fails.
-    /// `on_change` is called when the stream should be opened again.
+    /// Opens a paused stream that calls `on_change` when it should be opened again, or gives the
+    /// mixer back.
     fn open(
         &mut self,
         format: &Format,
         mixer: Box<Mixer>,
-        on_change: Box<dyn Fn() + Send>,
+        on_change: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<Box<dyn Stream>, Box<Mixer>>;
 }
 
@@ -84,6 +89,7 @@ enum Command {
 /// A handle to the thread that runs the speakers.
 pub struct Player {
     commands: Sender<Command>,
+    bell: Arc<Bell>,
     thread: Option<JoinHandle<()>>,
     status: Arc<Mutex<Option<Status>>>,
 }
@@ -91,7 +97,7 @@ pub struct Player {
 /// Plays keys. Cheap enough to call while macOS waits for a key event to be handled.
 pub struct Keys {
     striker: Striker,
-    player: Thread,
+    bell: Arc<Bell>,
 }
 
 impl Keys {
@@ -101,7 +107,7 @@ impl Keys {
             phase,
             at: Instant::now(),
         });
-        self.player.unpark();
+        self.bell.ring();
     }
 
     /// How long the latest strike waited before it was mixed.
@@ -120,7 +126,7 @@ impl Player {
         remote.set_volume(setup.volume);
 
         let (commands, inbox) = mpsc::channel();
-        let status = Arc::default();
+        let (status, bell) = (Arc::default(), Arc::<Bell>::default());
         let operator = Operator {
             speakers,
             remote,
@@ -129,19 +135,25 @@ impl Player {
             sample_rate,
             linger: setup.linger,
             last_busy: Instant::now(),
+            last_check: Instant::now(),
             inbox,
             commands: commands.clone(),
+            bell: Arc::clone(&bell),
             status: Arc::clone(&status),
         };
         let thread = thread::spawn(move || operator.run());
-        let player = thread.thread().clone();
+        let keys = Keys {
+            striker,
+            bell: Arc::clone(&bell),
+        };
         (
             Player {
                 commands,
+                bell,
                 thread: Some(thread),
                 status,
             },
-            Keys { striker, player },
+            keys,
         )
     }
 
@@ -162,11 +174,9 @@ impl Player {
     }
 
     fn send(&self, command: Command) {
-        if let Some(thread) = &self.thread
-            && self.commands.send(command).is_ok()
-        {
-            thread.thread().unpark();
-        }
+        // Fails only once the thread has gone, and then there is nothing to tell.
+        let _ = self.commands.send(command);
+        self.bell.ring();
     }
 }
 
@@ -199,8 +209,10 @@ struct Operator<S> {
     sample_rate: u32,
     linger: Duration,
     last_busy: Instant,
+    last_check: Instant,
     inbox: Receiver<Command>,
     commands: Sender<Command>,
+    bell: Arc<Bell>,
     status: Arc<Mutex<Option<Status>>>,
 }
 
@@ -211,11 +223,8 @@ impl<S: Speakers> Operator<S> {
             if self.obey().is_break() {
                 return;
             }
-            // A strike or command that arrives from here on makes the next park return at once.
-            match self.wake_or_rest() {
-                Some(time) => thread::park_timeout(time),
-                None => thread::park(),
-            }
+            let time = self.wake_or_rest();
+            self.bell.wait(time);
         }
     }
 
@@ -267,19 +276,27 @@ impl<S: Speakers> Operator<S> {
         self.remote.is_busy().then_some(Duration::ZERO)
     }
 
+    /// Makes sure the stream is running and still suits the device.
     fn wake(&mut self) -> bool {
-        if matches!(self.output, Output::Open { awake: true, .. }) {
+        if self.is_awake() && self.last_check.elapsed() < CHECK_EVERY {
             return true;
         }
-        // The device can change its sample rate without telling a resting stream.
+        // macOS doesn't tell the default stream when only the sample rate changes.
+        self.last_check = Instant::now();
         let now = self.speakers.format();
         if !matches!(&self.output, Output::Open { format, .. } if Some(format) == now.as_ref()) {
             self.reopen();
         }
-        if let Output::Open { stream, awake, .. } = &mut self.output {
-            *awake = stream.play();
+        match &mut self.output {
+            Output::Open { stream, awake, .. } if !*awake => *awake = stream.play(),
+            Output::Closed(mixer) => mixer.forget_strikes(),
+            _ => {}
         }
         self.report();
+        self.is_awake()
+    }
+
+    fn is_awake(&self) -> bool {
         matches!(self.output, Output::Open { awake: true, .. })
     }
 
@@ -289,6 +306,8 @@ impl<S: Speakers> Operator<S> {
             Output::Open { stream, .. } => stream.close(),
             Output::Changing => unreachable!("reopening always settles on open or closed"),
         };
+        // Sounds cut off now must not carry on whenever the stream next runs.
+        mixer.silence_all();
         self.output = match self.speakers.format() {
             None => Output::Closed(mixer),
             Some(format) => {
@@ -297,12 +316,12 @@ impl<S: Speakers> Operator<S> {
                     mixer.reset(self.bank());
                 }
                 let commands = self.commands.clone();
-                let operator = thread::current();
+                let bell = Arc::clone(&self.bell);
                 let on_change = move || {
                     let _ = commands.send(Command::Reopen);
-                    operator.unpark();
+                    bell.ring();
                 };
-                match self.speakers.open(&format, mixer, Box::new(on_change)) {
+                match self.speakers.open(&format, mixer, Arc::new(on_change)) {
                     Ok(stream) => Output::Open {
                         stream,
                         format,

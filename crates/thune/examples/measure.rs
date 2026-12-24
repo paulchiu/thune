@@ -70,7 +70,7 @@ fn main() {
     let (player, mut keys) = Player::start(DefaultOutput, setup);
     thread::sleep(Duration::from_millis(500));
     let status = player.status().expect("an output device");
-    let frames = status.buffer_frames.unwrap_or(0);
+    let frames = status.buffer_frames.expect("a buffer size");
     println!(
         "{}, {} Hz, {frames} frames",
         status.format.device, status.format.sample_rate
@@ -94,11 +94,7 @@ fn main() {
 
     cpu_share("typing", || {
         for _ in 0..2 {
-            let start = Instant::now();
-            for stroke in demo::passage() {
-                thread::sleep(stroke.at.saturating_sub(start.elapsed()));
-                keys.strike(stroke.key, stroke.phase);
-            }
+            demo::play(&mut keys);
         }
     });
     thread::sleep(Duration::from_millis(400));

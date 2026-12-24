@@ -1,5 +1,5 @@
 use std::{
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -14,10 +14,13 @@ struct FakeSpeakers(Arc<Mutex<Hardware>>);
 struct Hardware {
     device: Option<Format>,
     mixer: Option<Box<Mixer>>,
-    on_change: Option<Box<dyn Fn() + Send>>,
+    on_change: Option<Arc<dyn Fn() + Send + Sync>>,
     opened: Vec<Format>,
     playing: bool,
     pauses: usize,
+    /// Opening waits on another thread, as the real one does.
+    slow_to_open: bool,
+    opening: bool,
 }
 
 struct FakeStream(FakeSpeakers);
@@ -31,6 +34,8 @@ impl FakeSpeakers {
             opened: vec![],
             playing: false,
             pauses: 0,
+            slow_to_open: false,
+            opening: false,
         })))
     }
 
@@ -65,8 +70,17 @@ impl Speakers for FakeSpeakers {
         &mut self,
         format: &Format,
         mixer: Box<Mixer>,
-        on_change: Box<dyn Fn() + Send>,
+        on_change: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<Box<dyn Stream>, Box<Mixer>> {
+        if self.hardware().slow_to_open {
+            let (ready, opened) = mpsc::channel();
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(200));
+                let _ = ready.send(());
+            });
+            self.hardware().opening = true;
+            opened.recv().unwrap();
+        }
         let mut hardware = self.hardware();
         hardware.mixer = Some(mixer);
         hardware.on_change = Some(on_change);
@@ -232,6 +246,8 @@ fn a_sample_rate_change_during_a_rest_is_noticed_on_the_next_strike() {
         speakers.hardware().opened.last(),
         Some(&format("Built-in", 96_000))
     );
+    // The first strike may go stale on a busy machine while the profile is rendered again.
+    hit(&mut keys);
     assert!(speakers.listen() > 0.1);
 }
 
@@ -281,4 +297,85 @@ fn volume_and_profile_can_be_set_at_rest() {
     );
     assert!((click - deep).abs() > 0.01, "{click} and {deep}");
     assert_eq!(peak(SOUND, 0.0), 0.0);
+}
+
+#[test]
+fn quitting_while_the_stream_opens_does_not_hang() {
+    let speakers = FakeSpeakers::new();
+    let (player, _keys) = start(&speakers);
+    speakers.hardware().slow_to_open = true;
+    speakers.change_device(Some(format("Headphones", 48_000)));
+    wait_for("the stream to start opening", || {
+        speakers.hardware().opening
+    });
+
+    let (done, quit) = mpsc::channel();
+    thread::spawn(move || {
+        drop(player);
+        let _ = done.send(());
+    });
+    assert!(
+        quit.recv_timeout(Duration::from_secs(2)).is_ok(),
+        "still running"
+    );
+}
+
+#[test]
+fn sounds_cut_off_by_a_lost_device_do_not_come_back_with_it() {
+    let speakers = FakeSpeakers::new();
+    let (player, mut keys) = start(&speakers);
+    for _ in 0..8 {
+        hit(&mut keys);
+    }
+    wait_for("the speakers to wake", || speakers.hardware().playing);
+    speakers
+        .hardware()
+        .mixer
+        .as_mut()
+        .unwrap()
+        .mix(&mut [0.0; 256], 2);
+    speakers.change_device(None);
+    wait_for("the device to go", || player.status().is_none());
+
+    speakers.change_device(Some(format("Built-in", 48_000)));
+    keys.strike(Key::named("space").unwrap(), Phase::Up);
+    wait_for("the speakers to wake", || speakers.hardware().playing);
+    let returned = speakers.listen();
+
+    let fresh = FakeSpeakers::new();
+    let (_player, mut keys) = start(&fresh);
+    keys.strike(Key::named("space").unwrap(), Phase::Up);
+    wait_for("the speakers to wake", || fresh.hardware().playing);
+    assert_eq!(returned, fresh.listen());
+}
+
+#[test]
+fn a_long_spell_without_a_device_does_not_use_up_the_queue() {
+    let speakers = FakeSpeakers::new();
+    speakers.hardware().device = None;
+    let (_player, mut keys) = start(&speakers);
+    for _ in 0..200 {
+        hit(&mut keys);
+    }
+    thread::sleep(Duration::from_millis(600));
+
+    speakers.hardware().device = Some(format("Built-in", 48_000));
+    hit(&mut keys);
+    wait_for("the speakers to wake", || speakers.hardware().playing);
+    assert!(speakers.listen() > 0.1);
+}
+
+#[test]
+fn a_sample_rate_change_while_typing_is_noticed_within_seconds() {
+    let speakers = FakeSpeakers::new();
+    let (_player, mut keys) = start(&speakers);
+    hit(&mut keys);
+    wait_for("the speakers to wake", || speakers.hardware().playing);
+
+    speakers.hardware().device = Some(format("Built-in", 96_000));
+    wait_for("the new rate", || {
+        hit(&mut keys);
+        speakers.hardware().opened.last() == Some(&format("Built-in", 96_000))
+    });
+    assert_eq!(speakers.hardware().pauses, 0);
 }

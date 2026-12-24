@@ -1,6 +1,9 @@
 //! The default output device, through Core Audio.
 
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{
+    Arc,
+    mpsc::{self, Receiver, Sender},
+};
 
 use cpal::{
     BufferSize, ErrorKind, StreamConfig,
@@ -49,12 +52,11 @@ impl Speakers for DefaultOutput {
         &mut self,
         format: &Format,
         mut mixer: Box<Mixer>,
-        on_change: Box<dyn Fn() + Send>,
+        on_change: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<Box<dyn Stream>, Box<Mixer>> {
         let Some(device) = cpal::default_host().default_output_device() else {
             return Err(mixer);
         };
-        let on_change = std::sync::Arc::new(std::sync::Mutex::new(on_change));
         for frames in BUFFER_FRAMES {
             let config = StreamConfig {
                 channels: format.channels,
@@ -67,7 +69,7 @@ impl Speakers for DefaultOutput {
                 returns,
             };
             let channels = usize::from(format.channels);
-            let on_change = on_change.clone();
+            let on_change = Arc::clone(&on_change);
             let opened = device.build_output_stream(
                 config,
                 move |out: &mut [f32], _| {
@@ -82,8 +84,7 @@ impl Speakers for DefaultOutput {
                         ErrorKind::DeviceChanged
                             | ErrorKind::DeviceNotAvailable
                             | ErrorKind::StreamInvalidated
-                    ) && let Ok(on_change) = on_change.lock()
-                    {
+                    ) {
                         on_change();
                     }
                 },
