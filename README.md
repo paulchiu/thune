@@ -1,6 +1,6 @@
 # Thune
 
-A small macOS menu bar app that plays synthesized mechanical keyboard sounds while you type.
+A small macOS menu bar app that plays synthesized mechanical keyboard sounds while you type. The name is a portmanteau of "thocky tune".
 
 No recorded audio files. Each key has its own sound based on its position and size on the keyboard, with a bit of variation on each press so it doesn't sound like the same clip looping over and over.
 
