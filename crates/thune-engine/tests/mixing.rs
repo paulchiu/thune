@@ -59,8 +59,8 @@ fn loudest(samples: &[f32]) -> f32 {
 #[test]
 fn every_strike_plays_its_own_whole_sound_from_the_next_block() {
     let mut rig = Rig::new(Profile::ThockyDeep, 0.0);
-    // A quarter of the amplitude, which keeps every sound clear of the limiter.
-    rig.remote.set_volume(0.5);
+    // Quiet enough to keep every sound clear of the limiter.
+    rig.remote.set_volume(0.25);
     assert_eq!(loudest(&rig.play(BLOCK)), 0.0);
 
     for key in Key::all() {
@@ -85,7 +85,7 @@ fn every_strike_plays_its_own_whole_sound_from_the_next_block() {
                 .left
                 .iter()
                 .zip(&sound.right)
-                .flat_map(|(l, r)| [l * 0.25, r * 0.25])
+                .flat_map(|(l, r)| [l * 0.15625, r * 0.15625])
                 .collect();
             expected.resize(heard.len(), 0.0);
             assert!(
@@ -172,12 +172,49 @@ fn assert_close(got: &[f32], want: &[f32]) {
 #[test]
 fn a_pile_of_loud_strikes_stays_below_full_scale() {
     let mut rig = Rig::new(Profile::Click, 1.0);
+    rig.remote.set_volume(1.0);
+    rig.play(BLOCK);
     for _ in 0..MAX_VOICES {
         rig.hit("space", Phase::Down);
     }
     let peak = loudest(&rig.play(WHOLE_SOUND));
     // Bent well below 1, not clipped there.
     assert!((0.7..0.8).contains(&peak), "peak {peak}");
+}
+
+#[test]
+fn full_volume_is_two_and_a_half_times_the_synthesised_level() {
+    let key = Key::named("j").unwrap();
+    let press = Press {
+        key,
+        phase: Phase::Down,
+        seed: 1,
+        force: 0.6,
+        variation: 0.0,
+        sample_rate: RATE,
+    };
+    let sound = render(Profile::ThockyDeep, &press);
+    let mut rig = Rig::new(Profile::ThockyDeep, 0.0);
+    rig.remote.set_volume(1.0);
+    rig.play(BLOCK);
+    rig.hit("j", Phase::Down);
+    let heard = rig.play(WHOLE_SOUND);
+
+    // Only samples too quiet for the limiter to bend.
+    let quiet = || {
+        sound
+            .left
+            .iter()
+            .zip(&heard)
+            .filter(|(x, _)| x.abs() < 0.19)
+    };
+    assert!(quiet().any(|(x, _)| x.abs() > 0.05), "nothing to compare");
+    for (synthesised, heard) in quiet() {
+        assert!(
+            (heard - synthesised * 2.5).abs() < 1e-6,
+            "{synthesised} became {heard}"
+        );
+    }
 }
 
 #[test]
@@ -196,6 +233,14 @@ fn volume_scales_the_output_and_zero_is_silent() {
         "full {full}, half {half}"
     );
     assert_eq!(none, 0.0);
+}
+
+#[test]
+fn a_volume_chosen_during_silence_applies_to_the_whole_next_sound() {
+    let mut rig = Rig::new(Profile::Click, 0.0);
+    rig.remote.set_volume(0.0);
+    rig.hit("f", Phase::Down);
+    assert_eq!(loudest(&rig.play(WHOLE_SOUND)), 0.0);
 }
 
 #[test]

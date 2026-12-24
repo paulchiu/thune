@@ -18,6 +18,8 @@ use crate::{
 
 /// How many sounds can overlap.
 pub const MAX_VOICES: usize = 32;
+/// Gain at full volume, about 8 dB above the level sounds are synthesised at.
+const MAX_GAIN: f32 = 2.5;
 const QUEUED_STRIKES: usize = 64;
 /// A strike older than this is dropped, so a stalled output can't replay typing in a burst.
 const STALE: Duration = Duration::from_millis(500);
@@ -93,8 +95,9 @@ impl Remote {
     }
 
     /// Sets the volume from 0 to 1, squared so that equal steps sound roughly equal.
+    /// The limiter keeps the loudest sounds from clipping.
     pub fn set_volume(&self, volume: f32) {
-        let gain = volume.clamp(0.0, 1.0).powi(2);
+        let gain = MAX_GAIN * volume.clamp(0.0, 1.0).powi(2);
         self.shared.gain.store(gain.to_bits(), Ordering::Relaxed);
     }
 }
@@ -114,7 +117,8 @@ pub struct Mixer {
     rand: Rng,
 }
 
-/// Creates a mixer with its strike queue and its remote, at full volume.
+/// Creates a mixer with its strike queue and its remote. Plays sounds as synthesised until a
+/// volume is set.
 pub fn connect(bank: Bank) -> (Striker, Remote, Box<Mixer>) {
     let (striker, strikes) = RingBuffer::new(QUEUED_STRIKES);
     let (retired, collected) = RingBuffer::new(2);
@@ -172,6 +176,11 @@ impl Mixer {
 
     /// Fills one block of interleaved samples.
     pub fn mix(&mut self, out: &mut [f32], channels: usize) {
+        let gain = f32::from_bits(self.shared.gain.load(Ordering::Relaxed));
+        // Gliding avoids a click, which can't happen while nothing is sounding.
+        if self.voices.iter().all(Option::is_none) {
+            self.gain = gain;
+        }
         self.change_bank();
         while let Ok(strike) = self.strikes.pop() {
             let waited = strike.at.elapsed();
@@ -185,7 +194,6 @@ impl Mixer {
             }
         }
 
-        let gain = f32::from_bits(self.shared.gain.load(Ordering::Relaxed));
         let step = (gain - self.gain) / (out.len() / channels) as f32;
         for out in out.chunks_exact_mut(channels) {
             self.gain += step;
