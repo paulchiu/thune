@@ -41,6 +41,24 @@ Everything runs locally. It only looks at key-down, key-up, and modifier events 
 
 Thune needs **Input Monitoring** permission in macOS System Settings to hear key presses globally. macOS automatically pauses event taps in password fields, so typing passwords stays silent.
 
+## Install
+
+Requires macOS 14.2 or later.
+
+```bash
+brew install --cask paulchiu/tap/thune
+```
+
+Thune isn't signed with an Apple developer certificate or notarised, so macOS blocks it the first time you open it. Go to System Settings > Privacy & Security and click **Open Anyway**.
+
+If it is still blocked, run this instead. It removes the macOS download check for Thune only.
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Thune.app
+```
+
+After an upgrade, you may need to do this and grant Input Monitoring again.
+
 ## Building from source
 
 Requires macOS and a Rust toolchain.
