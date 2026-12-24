@@ -1,0 +1,19 @@
+[package]
+name = "thune"
+description = "A macOS menu bar app that plays synthesised keyboard sounds as you type"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+cpal = "0.18.2"
+thune-engine = { path = "../thune-engine" }
+thune-synth = { path = "../thune-synth" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+libc = "0.2.192"

@@ -1,9 +1,9 @@
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use rtrb::{Consumer, Producer, RingBuffer};
@@ -19,6 +19,8 @@ use crate::{
 /// How many sounds can overlap.
 pub const MAX_VOICES: usize = 32;
 const QUEUED_STRIKES: usize = 64;
+/// A strike older than this is dropped, so a stalled output can't replay typing in a burst.
+const STALE: Duration = Duration::from_millis(500);
 
 /// A key going down or up.
 #[derive(Debug, Clone, Copy)]
@@ -29,20 +31,41 @@ pub struct Strike {
 }
 
 /// Sends strikes to the mixer. Never blocks.
-pub struct Striker(Producer<Strike>);
+pub struct Striker {
+    strikes: Producer<Strike>,
+    shared: Arc<Shared>,
+}
 
 impl Striker {
     /// Drops the strike if the queue is full, which takes more keys than anyone has fingers.
     pub fn strike(&mut self, strike: Strike) {
-        let _ = self.0.push(strike);
+        // Counted first, so the mixer can never finish a strike before it was counted.
+        self.shared.unfinished.fetch_add(1, Ordering::SeqCst);
+        if self.strikes.push(strike).is_err() {
+            self.shared.finish(1);
+        }
+    }
+
+    /// How long the latest strike waited for the mixer to pick it up.
+    pub fn last_wait(&self) -> Duration {
+        Duration::from_nanos(self.shared.last_wait_ns.load(Ordering::Relaxed))
     }
 }
 
-/// What the remote and the mixer both see.
+/// What all three ends see.
 struct Shared {
     /// Bits of an `f32` gain.
     gain: AtomicU32,
     next_bank: Mailbox<Bank>,
+    /// Strikes that are queued or sounding.
+    unfinished: AtomicUsize,
+    last_wait_ns: AtomicU64,
+}
+
+impl Shared {
+    fn finish(&self, strikes: usize) {
+        self.unfinished.fetch_sub(strikes, Ordering::SeqCst);
+    }
 }
 
 /// Changes how the mixer sounds, from any thread but the audio one.
@@ -62,6 +85,11 @@ impl Remote {
     /// Frees banks the mixer has finished with, which the audio thread must not do itself.
     pub fn collect(&mut self) {
         while self.retired.pop().is_ok() {}
+    }
+
+    /// Whether any strike is still waiting to be heard or sounding.
+    pub fn is_busy(&self) -> bool {
+        self.shared.unfinished.load(Ordering::SeqCst) > 0
     }
 
     /// Sets the volume from 0 to 1, squared so that equal steps sound roughly equal.
@@ -87,14 +115,16 @@ pub struct Mixer {
 }
 
 /// Creates a mixer with its strike queue and its remote, at full volume.
-pub fn connect(bank: Bank) -> (Striker, Remote, Mixer) {
+pub fn connect(bank: Bank) -> (Striker, Remote, Box<Mixer>) {
     let (striker, strikes) = RingBuffer::new(QUEUED_STRIKES);
     let (retired, collected) = RingBuffer::new(2);
     let shared = Arc::new(Shared {
         gain: AtomicU32::new(1f32.to_bits()),
         next_bank: Mailbox::new(),
+        unfinished: AtomicUsize::new(0),
+        last_wait_ns: AtomicU64::new(0),
     });
-    let mixer = Mixer {
+    let mixer = Box::new(Mixer {
         strikes,
         shared: Arc::clone(&shared),
         retired,
@@ -104,9 +134,12 @@ pub fn connect(bank: Bank) -> (Striker, Remote, Mixer) {
         struck: 0,
         gain: 1.0,
         rand: Rng::new(1),
-    };
+    });
     (
-        Striker(striker),
+        Striker {
+            strikes: striker,
+            shared: Arc::clone(&shared),
+        },
         Remote {
             shared,
             retired: collected,
@@ -116,11 +149,29 @@ pub fn connect(bank: Bank) -> (Striker, Remote, Mixer) {
 }
 
 impl Mixer {
+    /// Silences everything and moves straight to this bank, for a change of sample rate.
+    /// Not for the audio thread: it frees memory.
+    pub fn reset(&mut self, bank: Bank) {
+        drop(self.shared.next_bank.take());
+        self.banks = [Some(Box::new(bank)), None];
+        self.current = 0;
+        let sounding = self.voices.iter_mut().filter_map(Option::take).count();
+        self.shared.finish(sounding);
+    }
+
     /// Fills one block of interleaved samples.
     pub fn mix(&mut self, out: &mut [f32], channels: usize) {
         self.change_bank();
         while let Ok(strike) = self.strikes.pop() {
-            self.start(strike);
+            let waited = strike.at.elapsed();
+            self.shared
+                .last_wait_ns
+                .store(waited.as_nanos() as u64, Ordering::Relaxed);
+            if waited < STALE {
+                self.start(strike);
+            } else {
+                self.shared.finish(1);
+            }
         }
 
         let gain = f32::from_bits(self.shared.gain.load(Ordering::Relaxed));
@@ -172,6 +223,9 @@ impl Mixer {
             .min_by_key(|&i| self.voices[i].as_ref().map(|voice| voice.born))
             .unwrap_or(0);
         let sound = sound_index(strike.key, strike.phase);
+        if self.voices[slot].is_some() {
+            self.shared.finish(1);
+        }
         self.voices[slot] = Some(Voice::new(
             self.current,
             sound,
@@ -189,7 +243,10 @@ impl Mixer {
             let bank = self.banks[voice.bank].as_ref();
             match bank.and_then(|bank| voice.next(bank)) {
                 Some([left, right]) => sum = [sum[0] + left, sum[1] + right],
-                None => *slot = None,
+                None => {
+                    *slot = None;
+                    self.shared.finish(1);
+                }
             }
         }
         sum
