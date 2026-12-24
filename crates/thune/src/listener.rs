@@ -13,7 +13,7 @@ use std::{
 use objc2_core_foundation::{CFMachPort, CFRetained, CFRunLoop, kCFRunLoopDefaultMode};
 use objc2_core_graphics::{
     CGEvent, CGEventField, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement,
-    CGEventTapProxy, CGEventType, CGPreflightListenEventAccess,
+    CGEventTapProxy, CGEventType, CGPreflightListenEventAccess, CGRequestListenEventAccess,
 };
 use thune_synth::{Key, Phase};
 
@@ -24,6 +24,11 @@ pub const LISTENS_FOR: u64 =
 /// Whether Input Monitoring has been granted. Asking this never shows a dialog.
 pub fn is_allowed() -> bool {
     CGPreflightListenEventAccess()
+}
+
+/// Puts Thune in the Input Monitoring list. macOS also prompts, the first time only.
+pub fn ask() {
+    CGRequestListenEventAccess();
 }
 
 /// Hears keys until it is dropped.
