@@ -15,10 +15,21 @@ No recorded audio files. Each key has its own sound based on its position and si
 
 Five-second samples, as they sound with the default settings:
 
-- [Click](https://github.com/paulchiu/thune/raw/main/docs/click.mp3)
-- [Thocky full](https://github.com/paulchiu/thune/raw/main/docs/thocky-full.mp3)
-- [Creamy](https://github.com/paulchiu/thune/raw/main/docs/creamy.mp3)
-- [Marbly](https://github.com/paulchiu/thune/raw/main/docs/marbly.mp3)
+Click
+
+https://github.com/user-attachments/assets/5307d04e-9427-4a14-b1a0-fe915b552bee
+
+Thocky full
+
+https://github.com/user-attachments/assets/68c86ed2-0f1e-49f1-8203-b8a4c00c0e50
+
+Creamy
+
+https://github.com/user-attachments/assets/f4de2843-033d-4048-ad0a-d146bf19be57
+
+Marbly
+
+https://github.com/user-attachments/assets/b1b3ac91-aeb6-4940-b272-9adac4697c95
 
 ## How it works
 
