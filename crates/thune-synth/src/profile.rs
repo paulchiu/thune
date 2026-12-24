@@ -153,7 +153,7 @@ const THOCKY_FULL: Tuning = Tuning {
         -47.0, -42.0,
     ],
     damp: 1.3,
-    spread_ms: 0.700_000_000_000_000_1,
+    spread_ms: 0.7,
     after_ring: AfterRing {
         db: -19.0,
         decay_ms: 6.5,

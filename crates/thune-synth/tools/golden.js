@@ -1,15 +1,17 @@
 /**
- * Writes the golden fixtures from the prototype synth:
+ * Writes the golden fixtures from the prototype synth, which is not part of this repo:
  *   node crates/thune-synth/tools/golden.js <path to synth-core.js>
  */
 const fs = require('fs'), path = require('path');
 const Synth = require(path.resolve(process.argv[2]));
 const OUT = path.join(__dirname, '../tests/golden');
-const STRIDE = 16;
+/** Odd, so neighbouring frames get checked across the fixtures and nothing hides on a multiple of two. */
+const STRIDE = 15;
 
 const cases = Object.keys(Synth.PROFILES).flatMap((profile) => {
   const both = (o) => [false, true].map((up) => ({ profile, up, seed: 1, force: 0.6, variation: 1, sr: 48000, ...o }));
-  return [...both({ id: 'f' }), ...both({ id: 'space' }), ...both({ id: 'q', seed: 2026, force: 0.85, variation: 0.5, sr: 44100 })];
+  return [...both({ id: 'f' }), ...both({ id: 'space' }), ...both({ id: 'q', seed: 2026, force: 0.85, variation: 0.5, sr: 44100 }),
+    ...both({ id: 'enter', seed: 4000000000, force: 0, variation: 0, sr: 22050 }), ...both({ id: '/', seed: 9, force: 1.4, variation: 2 })];
 });
 
 let offset = 0;

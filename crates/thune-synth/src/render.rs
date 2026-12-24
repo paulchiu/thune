@@ -23,7 +23,7 @@ pub struct Press {
     pub seed: u32,
     /// How hard the key is hit, 0 to 1. A typical press is 0.6.
     pub force: f64,
-    /// Scales the differences between keys and between presses. 0 removes them.
+    /// Scales how much keys and presses differ in pitch, tone and decay.
     pub variation: f64,
     pub sample_rate: u32,
 }
@@ -42,7 +42,7 @@ const TYPICAL_FORCE: f64 = 0.6;
 /// Keys at least this wide land at both ends.
 const WIDE_KEY: f64 = 2.0;
 
-/// Sum of the parts of a sound before the room is added, in the precision it is stored at.
+/// Mono samples, in the precision they are stored at.
 type Signal = Vec<f32>;
 
 struct Mode {
@@ -150,8 +150,15 @@ fn chatter(ms: f64, sample_rate: f64, rand: &mut Rng) -> Signal {
     burst
 }
 
+struct Resonance {
+    hz: f64,
+    decay_ms: f64,
+    gain: f64,
+}
+
 /// A two-pole resonator driven by `burst` and added to `out`.
-fn ring(out: &mut [f32], burst: &[f32], sample_rate: f64, hz: f64, decay_ms: f64, gain: f64) {
+fn ring(out: &mut [f32], burst: &[f32], sample_rate: f64, resonance: &Resonance) {
+    let &Resonance { hz, decay_ms, gain } = resonance;
     let theta = TAU * hz / sample_rate;
     let radius = (-1000.0 / (decay_ms * sample_rate)).exp();
     let (a1, a2) = (2.0 * radius * theta.cos(), -radius * radius);
@@ -181,8 +188,8 @@ struct Strike<'a> {
 }
 
 impl Strike<'_> {
-    /// One contact between two hard parts. `tilt` brightens or darkens it, in dB per octave.
-    fn contact(&mut self, at_ms: f64, db: f64, tilt: f64) {
+    /// One contact between two hard parts. `extra_tilt` brightens or darkens it, in dB per octave.
+    fn contact(&mut self, at_ms: f64, db: f64, extra_tilt: f64) {
         let Self {
             tuning,
             voice,
@@ -202,7 +209,7 @@ impl Strike<'_> {
             }
             let level = voicing_db(&tuning.voicing, hz)
                 + mode.db
-                + (self.tilt + tilt) * (hz / 1800.0).log2()
+                + (self.tilt + extra_tilt) * (hz / 1800.0).log2()
                 + rand.signed() * 1.5 * variation
                 + self.level_db
                 + db;
@@ -212,20 +219,15 @@ impl Strike<'_> {
                     + (hz / 4200.0).powi(3).min(1.1))
                 * tuning.damp
                 * voice.damp;
-            ring(
-                out,
-                &burst,
-                sample_rate,
-                hz,
-                decay_ms,
-                amplitude(level) * mode.sign,
-            );
+            let gain = amplitude(level) * mode.sign;
+            ring(out, &burst, sample_rate, &Resonance { hz, decay_ms, gain });
 
             if i % 2 == 0 && hz < 6000.0 {
                 let after = &tuning.after_ring;
                 let decay_ms = after.decay_ms * (1000.0 / hz).powf(0.3);
                 let gain = amplitude(level + after.db) * mode.sign;
-                ring(out, &burst, sample_rate, hz * 1.013, decay_ms, gain);
+                let hz = hz * 1.013;
+                ring(out, &burst, sample_rate, &Resonance { hz, decay_ms, gain });
             }
         }
     }
@@ -316,14 +318,14 @@ pub fn render(profile: Profile, press: &Press) -> Sound {
     let width = press.key.place().width;
     let wide = width >= WIDE_KEY;
     let voice = Voice::new(press.key, press.variation);
-    let (suffix, up_pitch, wide_db) = match press.phase {
+    let (suffix, phase_pitch, wide_db) = match press.phase {
         Phase::Down => ("d", 1.0, if wide { 1.5 } else { 0.0 }),
         Phase::Up => ("u", tuning.up.pitch, 0.0),
     };
 
     let mut strike = Strike {
         tuning,
-        pitch: voice.pitch * width.powf(-tuning.wide) * up_pitch,
+        pitch: voice.pitch * width.powf(-tuning.wide) * phase_pitch,
         level_db: 16.0 * (press.force.clamp(0.05, 1.0) - TYPICAL_FORCE) + wide_db,
         tilt: (press.force - TYPICAL_FORCE) * 4.0,
         variation: press.variation,

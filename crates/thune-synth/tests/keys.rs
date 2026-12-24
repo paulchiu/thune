@@ -14,37 +14,68 @@ fn press(key: Key) -> Press {
 
 #[test]
 fn keys_outside_the_main_block_are_on_the_board() {
-    let names = [
-        "escape", "f1", "f12", "f13", "f20", "fn", "control", "option", "command", "rcommand",
-        "roption", "rcontrol", "left", "right", "up", "down", "home", "end", "pageup", "pagedown",
-        "delete", "insert", "section", "pad0", "pad9", "pad.", "pad+", "padenter", "clear",
-    ];
-    for name in names {
+    let names = "escape f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 f13 f14 f15 f16 f17 f18 f19 f20 \
+        fn control option command rcommand roption rcontrol section left right up down \
+        insert delete home end pageup pagedown clear pad= pad/ pad* pad- pad+ pad. padenter \
+        pad0 pad1 pad2 pad3 pad4 pad5 pad6 pad7 pad8 pad9";
+    for name in names.split_whitespace() {
         assert!(Key::named(name).is_some(), "{name} is missing");
     }
 }
 
 #[test]
-fn every_key_has_its_own_audible_sound() {
+fn every_key_has_its_own_audible_sounds() {
     let mut seen = HashSet::new();
     for key in Key::all() {
-        let sound = render(Profile::Creamy, &press(key));
-        let peak = sound
-            .left
-            .iter()
-            .chain(&sound.right)
-            .fold(0.0, |peak: f32, x| peak.max(x.abs()));
-        assert!(
-            (0.02..1.0).contains(&peak),
-            "key {} peaks at {peak}",
-            key.index()
-        );
-        let bits: Vec<u32> = sound.left.iter().map(|x| x.to_bits()).collect();
-        assert!(
-            seen.insert(bits),
-            "key {} sounds the same as another key",
-            key.index()
-        );
+        for phase in [Phase::Down, Phase::Up] {
+            let sound = render(
+                Profile::Creamy,
+                &Press {
+                    phase,
+                    ..press(key)
+                },
+            );
+            let peak = sound
+                .left
+                .iter()
+                .chain(&sound.right)
+                .fold(0.0, |peak: f32, x| peak.max(x.abs()));
+            assert!(
+                (0.01..1.0).contains(&peak),
+                "key {} {phase:?} peaks at {peak}",
+                key.index()
+            );
+            let bits: Vec<u32> = sound.left.iter().map(|x| x.to_bits()).collect();
+            assert!(
+                seen.insert(bits),
+                "key {} {phase:?} is not unique",
+                key.index()
+            );
+        }
+    }
+}
+
+/// How far right a key is heard: the right channel's loudness over the left's.
+fn balance(name: &str) -> f32 {
+    let sound = render(Profile::Click, &press(Key::named(name).unwrap()));
+    let start = |channel: &[f32]| channel[..96].iter().map(|x| x * x).sum::<f32>();
+    start(&sound.right) / start(&sound.left)
+}
+
+#[test]
+fn keys_are_heard_from_left_to_right() {
+    let rows = [
+        "escape f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 f13 f14 f15 f16 f17 f18 f19 f20",
+        "fn control option command space rcommand roption rcontrol left down right pad0 pad. padenter",
+        "backspace insert home pageup clear pad= pad/ pad*",
+        "\\ delete end pagedown pad7 pad8 pad9 pad-",
+        "enter pad4 pad5 pad6 pad+",
+        "shift section z",
+        "rshift up pad1 pad2 pad3",
+    ];
+    for row in rows {
+        let balances: Vec<f32> = row.split_whitespace().map(balance).collect();
+        assert!(balances.is_sorted_by(|a, b| a < b), "{row}: {balances:?}");
     }
 }
 

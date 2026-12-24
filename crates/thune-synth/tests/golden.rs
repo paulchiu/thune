@@ -25,33 +25,43 @@ fn rows(file: &str) -> Vec<Vec<String>> {
         .collect()
 }
 
-fn phase(name: &str) -> Phase {
-    match name {
+/// The profile and a typical press for a row starting with profile, key and phase.
+fn press(row: &[String]) -> (Profile, Press) {
+    let phase = match row[2].as_str() {
         "down" => Phase::Down,
         "up" => Phase::Up,
         other => panic!("unknown phase {other}"),
-    }
+    };
+    let press = Press {
+        key: Key::named(&row[1]).unwrap(),
+        phase,
+        seed: 1,
+        force: 0.6,
+        variation: 1.0,
+        sample_rate: 48_000,
+    };
+    (Profile::named(&row[0]).unwrap(), press)
 }
 
 #[test]
-fn every_profile_matches_the_prototype_sample_by_sample() {
+fn every_profile_matches_the_prototype_samples() {
     let expected: Vec<f32> = golden("samples.f32")
         .chunks_exact(4)
         .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
         .collect();
     let rows = rows("samples.tsv");
-    assert_eq!(rows.len(), 36);
+    assert_eq!(rows.len(), 60);
 
     for row in rows {
+        let (profile, typical) = press(&row);
         let sound = render(
-            Profile::named(&row[0]).unwrap(),
+            profile,
             &Press {
-                key: Key::named(&row[1]).unwrap(),
-                phase: phase(&row[2]),
                 seed: row[3].parse().unwrap(),
                 force: row[4].parse().unwrap(),
                 variation: row[5].parse().unwrap(),
                 sample_rate: row[6].parse().unwrap(),
+                ..typical
             },
         );
         let (frames, stride, offset): (usize, usize, usize) = (
@@ -83,17 +93,8 @@ fn every_prototype_key_has_the_prototype_energy() {
     assert_eq!(rows.len(), 6 * 54 * 2);
 
     for row in rows {
-        let sound = render(
-            Profile::named(&row[0]).unwrap(),
-            &Press {
-                key: Key::named(&row[1]).unwrap(),
-                phase: phase(&row[2]),
-                seed: 1,
-                force: 0.6,
-                variation: 1.0,
-                sample_rate: 48_000,
-            },
-        );
+        let (profile, press) = press(&row);
+        let sound = render(profile, &press);
         for (channel, want) in [(sound.left, &row[3]), (sound.right, &row[4])] {
             let got: f64 = channel.iter().map(|&x| f64::from(x) * f64::from(x)).sum();
             let want: f64 = want.parse().unwrap();
