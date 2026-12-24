@@ -165,7 +165,11 @@ fn variation_makes_the_same_key_differ_from_press_to_press() {
 fn reverb_can_be_switched_while_running_and_stays_as_chosen() {
     let mut rig = Rig::new();
     rig.app.change(|settings| settings.variation = 0.0);
-    let restarted = |rig: &Rig| Rig::at(rig.path.clone(), FakeMac::new()).hear_press();
+    let restarted = |rig: &Rig| {
+        let again = Rig::at(rig.path.clone(), FakeMac::new());
+        wait_for("a sound", || again.press() > 0.0);
+        again.hear_press()
+    };
     let wet = restarted(&rig);
     wait_for("the variation to go", || rig.hear_press() == wet);
 

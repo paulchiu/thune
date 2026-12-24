@@ -121,6 +121,11 @@ fn without_reverb_only_the_direct_sound_is_left() {
             assert_eq!(dry.left[..86], wet.left[..86]);
             assert_eq!(dry.right[..86], wet.right[..86]);
 
+            // It rings on for more than 50 ms, in a sound of the usual length.
+            let end = dry.left.iter().rposition(|x| *x != 0.0).unwrap();
+            assert!(end > 2_400, "{profile:?} {phase:?} ends at {end}");
+            assert_eq!(dry.left.len(), wet.left.len());
+
             // Echoes spread around the room. The direct sound comes from one place.
             let is_one_place = |sound: &Sound| {
                 let loudest = (0..sound.left.len())

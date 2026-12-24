@@ -7,13 +7,13 @@ const BLOCK: usize = 128;
 /// Longer than any sound, even one played at its slowest.
 const WHOLE_SOUND: usize = 12_000;
 
-fn load_bank(profile: Profile, variation: f64, sample_rate: u32) -> Bank {
+fn load_bank(profile: Profile, variation: f64) -> Bank {
     let tone = Tone {
         profile,
         variation,
         reverb: true,
     };
-    Bank::load(tone, sample_rate)
+    Bank::load(tone, RATE)
 }
 
 struct Rig {
@@ -24,7 +24,7 @@ struct Rig {
 
 impl Rig {
     fn new(profile: Profile, variation: f64) -> Self {
-        let (striker, remote, mixer) = connect(load_bank(profile, variation, RATE));
+        let (striker, remote, mixer) = connect(load_bank(profile, variation));
         let mut rig = Self {
             striker,
             remote,
@@ -305,7 +305,7 @@ fn a_new_profile_plays_next_without_cutting_off_the_old_one() {
         rig.hit("f", Phase::Down);
         rig.play(BLOCK);
     }
-    rig.remote.load(load_bank(Profile::Marbly, 0.0, RATE));
+    rig.remote.load(load_bank(Profile::Marbly, 0.0));
     assert_eq!(rig.play(WHOLE_SOUND), old.play(WHOLE_SOUND));
 
     let mut new = Rig::new(Profile::Marbly, 0.0);
@@ -320,7 +320,7 @@ fn the_last_profile_chosen_during_silence_wins() {
     let mut rig = Rig::new(Profile::ThockyDeep, 0.0);
     let mut marbly = Rig::new(Profile::Marbly, 0.0);
     for profile in [Profile::Click, Profile::Creamy, Profile::Marbly] {
-        rig.remote.load(load_bank(profile, 0.0, RATE));
+        rig.remote.load(load_bank(profile, 0.0));
     }
     let [heard, expected] = [&mut rig, &mut marbly].map(|rig| {
         rig.hit("f", Phase::Down);
@@ -349,7 +349,7 @@ fn channels_beyond_two_stay_silent_and_mono_hears_both_sides() {
 #[test]
 fn a_second_change_waits_for_overlapping_sounds_to_finish() {
     // Loaded up front, because a strike goes stale if a slow load comes between it and mixing.
-    let [second, third] = [Profile::Marbly, Profile::Click].map(|p| load_bank(p, 0.0, RATE));
+    let [second, third] = [Profile::Marbly, Profile::Click].map(|p| load_bank(p, 0.0));
     let mut rig = Rig::new(Profile::ThockyDeep, 0.0);
     let mut deep = Rig::new(Profile::ThockyDeep, 0.0);
     let mut marbly = Rig::new(Profile::Marbly, 0.0);
@@ -385,7 +385,7 @@ fn variation_can_change_while_sounds_play() {
         let mut rig = Rig::new(Profile::Creamy, from);
         rig.hit("f", Phase::Down);
         rig.play(BLOCK);
-        rig.remote.load(load_bank(Profile::Creamy, to, RATE));
+        rig.remote.load(load_bank(Profile::Creamy, to));
         rig.play(WHOLE_SOUND);
         let [first, second] = [(); 2].map(|()| {
             rig.hit("f", Phase::Down);
@@ -449,8 +449,8 @@ fn a_reset_silences_everything_and_uses_the_new_bank() {
     let mut rig = Rig::new(Profile::Click, 0.0);
     rig.hit("f", Phase::Down);
     rig.play(BLOCK);
-    rig.remote.load(load_bank(Profile::Creamy, 0.0, RATE));
-    rig.mixer.reset(load_bank(Profile::Marbly, 0.0, RATE));
+    rig.remote.load(load_bank(Profile::Creamy, 0.0));
+    rig.mixer.reset(load_bank(Profile::Marbly, 0.0));
     assert!(!rig.remote.is_busy());
     assert_eq!(loudest(&rig.play(BLOCK)), 0.0);
 
