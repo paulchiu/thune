@@ -46,16 +46,24 @@ struct Handler<F> {
     port: Option<CFRetained<CFMachPort>>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Deaf {
+    /// Input Monitoring has not been granted.
+    NotAllowed,
+    /// It has, but macOS would not create the event tap.
+    Refused,
+}
+
 impl Listener {
-    /// Starts listening on a thread of its own. Gives nothing back without Input Monitoring.
-    pub fn start(on_key: impl FnMut(Key, Phase) + Send + 'static) -> Option<Self> {
+    /// Starts listening on a thread of its own. Creates no event tap without Input Monitoring.
+    pub fn start(on_key: impl FnMut(Key, Phase) + Send + 'static) -> Result<Self, Deaf> {
         if !is_allowed() {
-            return None;
+            return Err(Deaf::NotAllowed);
         }
         let (ready, started) = mpsc::channel();
         let thread = thread::spawn(move || listen(on_key, &ready));
-        let tap = started.recv().ok()?;
-        Some(Self {
+        let tap = started.recv().map_err(|_| Deaf::Refused)?;
+        Ok(Self {
             tap,
             thread: Some(thread),
         })
@@ -115,10 +123,7 @@ unsafe extern "C-unwind" fn on_event<F: FnMut(Key, Phase)>(
 ) -> *mut CGEvent {
     // SAFETY: `listen` passes a handler that outlives the run loop that calls this.
     let handler = unsafe { &mut *handler.cast::<Handler<F>>() };
-    if matches!(
-        kind,
-        CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput
-    ) {
+    if was_disabled(kind) {
         if let Some(port) = &handler.port {
             CGEvent::tap_enable(port, true);
         }
@@ -127,6 +132,14 @@ unsafe extern "C-unwind" fn on_event<F: FnMut(Key, Phase)>(
         (handler.on_key)(key, phase);
     }
     event.as_ptr()
+}
+
+/// Whether macOS has switched the tap off, as it does when a reply takes too long.
+pub fn was_disabled(kind: CGEventType) -> bool {
+    matches!(
+        kind,
+        CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput
+    )
 }
 
 /// Works out what a keyboard event should sound like, if anything.
@@ -139,6 +152,13 @@ pub fn sound_of(kind: CGEventType, event: &CGEvent) -> Option<(Key, Phase)> {
         CGEventType::KeyUp => Phase::Up,
         CGEventType::FlagsChanged => modifier_phase(code, CGEvent::flags(Some(event)).0)?,
         _ => return None,
+    };
+    let code = match code {
+        0xA0 => 0x63,        // Mission Control is on F3
+        0x83 | 0xB1 => 0x76, // Launchpad or Spotlight is on F4
+        0xB0 => 0x60,        // dictation is on F5
+        0xB2 => 0x61,        // focus is on F6
+        code => code,
     };
     KEYS.get(code).map(|&key| (key, phase))
 }
@@ -166,7 +186,7 @@ fn modifier_phase(code: usize, flags: u64) -> Option<Phase> {
     })
 }
 
-/// The key at each of Apple's virtual key codes. Codes past the end are not real keys.
+/// The key at each of Apple's virtual key codes. Codes past the end are functions, not keys.
 static KEYS: LazyLock<[Key; 128]> = LazyLock::new(|| {
     CODES.map(|name| {
         let name = if name.is_empty() { "section" } else { name };

@@ -2,7 +2,7 @@ use std::{process::ExitCode, thread, time::Duration};
 
 use thune::{
     demo,
-    listener::Listener,
+    listener::{Deaf, Listener},
     player::{DEFAULT_LINGER, Keys, Player, Setup, Sound},
     speakers::DefaultOutput,
 };
@@ -48,13 +48,20 @@ fn sound(profile: Profile) -> Sound {
 /// Plays sounds for real typing until interrupted.
 fn listen(profile: Profile) -> ExitCode {
     let (_player, mut keys) = start(profile);
-    let Some(_listener) = Listener::start(move |key, phase| keys.strike(key, phase)) else {
-        eprintln!(
-            "Thune needs Input Monitoring to hear key presses.\n\
-             Allow it in System Settings, Privacy & Security, Input Monitoring, then run it again.\n\
-             When run from a terminal, it is the terminal that needs to be allowed."
-        );
-        return ExitCode::FAILURE;
+    let _listener = match Listener::start(move |key, phase| keys.strike(key, phase)) {
+        Ok(listener) => listener,
+        Err(Deaf::NotAllowed) => {
+            eprintln!(
+                "Thune needs Input Monitoring to hear key presses.\n\
+                 In System Settings, open Privacy & Security, then Input Monitoring. Switch on the\n\
+                 terminal you run this from, adding it with + if it isn't listed, and run this again."
+            );
+            return ExitCode::FAILURE;
+        }
+        Err(Deaf::Refused) => {
+            eprintln!("macOS would not let Thune listen for keys, although it is allowed to.");
+            return ExitCode::FAILURE;
+        }
     };
     println!(
         "Playing {} as you type. Press Control-C to stop.",
