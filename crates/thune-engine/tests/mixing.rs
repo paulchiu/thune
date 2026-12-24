@@ -244,6 +244,22 @@ fn a_volume_chosen_during_silence_applies_to_the_whole_next_sound() {
 }
 
 #[test]
+fn a_volume_change_glides_when_only_a_later_sound_is_left() {
+    let [mut rig, mut steady] = [(); 2].map(|()| {
+        let mut rig = Rig::new(Profile::ThockyDeep, 0.0);
+        rig.hit("f", Phase::Down);
+        rig.play(WHOLE_SOUND / 2);
+        rig.hit("space", Phase::Down);
+        // Long enough for the first to end, but not the second.
+        rig.play(WHOLE_SOUND / 2);
+        rig
+    });
+    rig.remote.set_volume(0.0);
+    let (faded, full) = (loudest(&rig.play(BLOCK)), loudest(&steady.play(BLOCK)));
+    assert!(faded > full * 0.2, "jumped from {full} to {faded}");
+}
+
+#[test]
 fn a_volume_change_glides() {
     let mut rig = Rig::new(Profile::ThockyFull, 0.0);
     let mut steady = Rig::new(Profile::ThockyFull, 0.0);
