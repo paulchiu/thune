@@ -93,16 +93,16 @@ fn main() {
         let item = open().itemWithTitle(&NSString::from_str(title)).unwrap();
         item.state() == NSControlStateValueOn
     };
-    assert!(has_tick("Room Reverb"));
-    choose(open(), "Room Reverb");
     assert!(!has_tick("Room Reverb"));
+    choose(open(), "Room Reverb");
+    assert!(has_tick("Room Reverb"));
     choose(&mute_rules(), "While the Microphone Is in Use");
     let expected = Settings {
         on: false,
         profile: Profile::Creamy,
         volume: 0.25,
         variation: 0.5,
-        reverb: false,
+        reverb: true,
         mute_on_calls: false,
         muted_apps: vec![AppName {
             id: "com.apple.finder".into(),

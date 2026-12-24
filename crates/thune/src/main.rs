@@ -3,6 +3,7 @@ use std::{process::ExitCode, thread, time::Duration};
 use thune::{
     demo, menu,
     player::{DEFAULT_LINGER, Keys, Player, Setup},
+    settings::Settings,
     speakers::DefaultOutput,
 };
 use thune_engine::Tone;
@@ -49,11 +50,11 @@ fn start(profile: Profile) -> (Player, Keys) {
 }
 
 fn tone(profile: Profile) -> Tone {
-    Tone {
+    let settings = Settings {
         profile,
-        variation: 1.0,
-        reverb: true,
-    }
+        ..Settings::default()
+    };
+    settings.tone()
 }
 
 /// Plays a made-up passage in each profile.

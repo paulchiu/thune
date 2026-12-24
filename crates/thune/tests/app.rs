@@ -170,16 +170,16 @@ fn reverb_can_be_switched_while_running_and_stays_as_chosen() {
         wait_for("a sound", || again.press() > 0.0);
         again.hear_press()
     };
-    let wet = restarted(&rig);
-    wait_for("the variation to go", || rig.hear_press() == wet);
-
-    rig.app.change(|settings| settings.reverb = false);
     let dry = restarted(&rig);
-    assert!(dry != wet, "the restarted app still echoes");
-    wait_for("the echoes to go", || rig.hear_press() == dry);
+    wait_for("the variation to go", || rig.hear_press() == dry);
 
     rig.app.change(|settings| settings.reverb = true);
-    wait_for("the echoes to return", || rig.hear_press() == wet);
+    let wet = restarted(&rig);
+    assert!(dry != wet, "the restarted app has no echoes");
+    wait_for("the echoes", || rig.hear_press() == wet);
+
+    rig.app.change(|settings| settings.reverb = false);
+    wait_for("the echoes to go", || rig.hear_press() == dry);
 }
 
 #[test]

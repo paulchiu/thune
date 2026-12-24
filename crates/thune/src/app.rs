@@ -7,7 +7,6 @@ use std::{
     time::Duration,
 };
 
-use thune_engine::Tone;
 use thune_synth::{Key, Phase};
 
 use crate::{
@@ -55,7 +54,7 @@ impl App {
         );
         let settings = Settings::load(&path);
         let setup = Setup {
-            tone: tone(&settings),
+            tone: settings.tone(),
             volume: settings.volume as f32,
             linger: DEFAULT_LINGER,
         };
@@ -151,19 +150,11 @@ impl App {
     }
 
     fn apply(&mut self) {
-        self.player.set_tone(tone(&self.settings));
+        self.player.set_tone(self.settings.tone());
         self.player.set_volume(self.settings.volume as f32);
         self.gate.mute_on_calls(self.settings.mute_on_calls);
         self.gate
             .mute_front_app(self.muted_app_in_front().is_some());
         self.check_listening();
-    }
-}
-
-fn tone(settings: &Settings) -> Tone {
-    Tone {
-        profile: settings.profile,
-        variation: settings.variation,
-        reverb: settings.reverb,
     }
 }

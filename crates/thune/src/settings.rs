@@ -3,6 +3,7 @@
 use std::{fs, io, path::Path};
 
 use serde_json::{Value, json};
+use thune_engine::Tone;
 use thune_synth::Profile;
 
 /// An app on this Mac, for staying silent in.
@@ -34,7 +35,7 @@ impl Default for Settings {
             profile: Profile::ThockyDeep,
             volume: 0.7,
             variation: 1.0,
-            reverb: true,
+            reverb: false,
             mute_on_calls: true,
             muted_apps: vec![],
         }
@@ -42,6 +43,14 @@ impl Default for Settings {
 }
 
 impl Settings {
+    pub fn tone(&self) -> Tone {
+        Tone {
+            profile: self.profile,
+            variation: self.variation,
+            reverb: self.reverb,
+        }
+    }
+
     /// Anything missing or damaged falls back to its default, one choice at a time.
     pub fn load(path: &Path) -> Self {
         let saved: Value = fs::read(path)
