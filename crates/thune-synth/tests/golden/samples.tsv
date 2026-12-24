@@ -1,0 +1,37 @@
+profile	key	phase	seed	force	variation	rate	frames	stride	offset
+click	f	down	1	0.6	1	48000	11040	16	0
+click	f	up	1	0.6	1	48000	11040	16	1380
+click	space	down	1	0.6	1	48000	11040	16	2760
+click	space	up	1	0.6	1	48000	11040	16	4140
+click	q	down	2026	0.85	0.5	44100	10144	16	5520
+click	q	up	2026	0.85	0.5	44100	10144	16	6788
+thocky deep	f	down	1	0.6	1	48000	11040	16	8056
+thocky deep	f	up	1	0.6	1	48000	11040	16	9436
+thocky deep	space	down	1	0.6	1	48000	11040	16	10816
+thocky deep	space	up	1	0.6	1	48000	11040	16	12196
+thocky deep	q	down	2026	0.85	0.5	44100	10144	16	13576
+thocky deep	q	up	2026	0.85	0.5	44100	10144	16	14844
+thocky full	f	down	1	0.6	1	48000	11040	16	16112
+thocky full	f	up	1	0.6	1	48000	11040	16	17492
+thocky full	space	down	1	0.6	1	48000	11040	16	18872
+thocky full	space	up	1	0.6	1	48000	11040	16	20252
+thocky full	q	down	2026	0.85	0.5	44100	10144	16	21632
+thocky full	q	up	2026	0.85	0.5	44100	10144	16	22900
+thocky crisp	f	down	1	0.6	1	48000	11040	16	24168
+thocky crisp	f	up	1	0.6	1	48000	11040	16	25548
+thocky crisp	space	down	1	0.6	1	48000	11040	16	26928
+thocky crisp	space	up	1	0.6	1	48000	11040	16	28308
+thocky crisp	q	down	2026	0.85	0.5	44100	10144	16	29688
+thocky crisp	q	up	2026	0.85	0.5	44100	10144	16	30956
+creamy	f	down	1	0.6	1	48000	11040	16	32224
+creamy	f	up	1	0.6	1	48000	11040	16	33604
+creamy	space	down	1	0.6	1	48000	11040	16	34984
+creamy	space	up	1	0.6	1	48000	11040	16	36364
+creamy	q	down	2026	0.85	0.5	44100	10144	16	37744
+creamy	q	up	2026	0.85	0.5	44100	10144	16	39012
+marbly	f	down	1	0.6	1	48000	11040	16	40280
+marbly	f	up	1	0.6	1	48000	11040	16	41660
+marbly	space	down	1	0.6	1	48000	11040	16	43040
+marbly	space	up	1	0.6	1	48000	11040	16	44420
+marbly	q	down	2026	0.85	0.5	44100	10144	16	45800
+marbly	q	up	2026	0.85	0.5	44100	10144	16	47068
